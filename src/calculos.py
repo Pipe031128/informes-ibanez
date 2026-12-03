@@ -502,6 +502,10 @@ def alcance(v, v_ant, c, i, n, maestro, dias_mes, festivos, mov=None, p=None, t=
     tm = out["temporales"]
     for campo in ("valor", "personas", "pagos"):
         k["tem_" + campo] = tm[campo] if tm else None
+    # sin archivo de temporales el mes queda "pendiente" (no $0): el costo de personal es parcial.
+    # Si el archivo existe y el PDV no tiene pagos, sus temporales sí son $0 (t es un DataFrame vacío).
+    k["tem_pendiente"] = t is None
+    k["cp_parcial"] = (bool(out["nomina"]) and t is None) or (not out["nomina"] and t is not None)
     if out["nomina"] or tm:
         k["cp_total"] = (k["nom_devengo"] or 0) + (k["tem_valor"] or 0)
         k["cp_personas"] = (k["nom_empleados"] or 0) + (k["tem_personas"] or 0)
@@ -523,27 +527,31 @@ def cargar_mes(anio, mes):
         return None
     maestro = L.leer_maestro()
     maestro["cat"] = maestro["categoria"].str[:4]
-    v = preparar_ventas(L.leer_ventas(anio, mes, cv), maestro)
+    fuera = {}  # filas fechadas fuera del mes, descartadas (por tipo de archivo)
+    v, fuera["ventas"] = L.solo_mes(L.leer_ventas(anio, mes, cv), anio, mes)
+    v = preparar_ventas(v, maestro)
+    # "vs mes anterior" es siempre el mes calendario inmediatamente anterior: si no está cargado, no hay comparación
     aa, ma = mes_anterior(anio, mes)
     cva = carpeta_de("Ventas", aa, ma)
-    v_ant = preparar_ventas(L.leer_ventas(aa, ma, cva), maestro) if cva else None
+    v_ant = preparar_ventas(L.solo_mes(L.leer_ventas(aa, ma, cva), aa, ma)[0], maestro) if cva else None
     cc, ci, cn, ct, ctm = (carpeta_de(t, anio, mes) for t in
                            ("Compras", "Inventario", "Nomina", "Traslado_Inventario", "Temporales"))
-    c = L.leer_compras(anio, mes, cc) if cc else None
+    c, fuera["compras"] = L.solo_mes(L.leer_compras(anio, mes, cc) if cc else None, anio, mes)
     if c is not None:
         c = c.merge(maestro[["referencia", "cat", "categoria"]], on="referencia", how="left")
     i = L.leer_inventario(anio, mes, ci) if ci else None
     n = L.leer_nomina(anio, mes, cn) if cn else None
-    mov = preparar_movimientos(L.leer_movimientos(anio, mes, ct), maestro) if ct else None
+    mov, fuera["movimientos"] = L.solo_mes(L.leer_movimientos(anio, mes, ct) if ct else None, anio, mes)
+    mov = preparar_movimientos(mov, maestro) if mov is not None else None
     tm = L.leer_temporales(anio, mes, ctm) if ctm else None
-    return maestro, v, v_ant, c, i, n, mov, tm
+    return maestro, v, v_ant, c, i, n, mov, tm, {k: x for k, x in fuera.items() if x}
 
 
 def calcular_mes(anio, mes):
     datos = cargar_mes(anio, mes)
     if datos is None:
         return None
-    maestro, v, v_ant, c, i, n, mov, tm = datos
+    maestro, v, v_ant, c, i, n, mov, tm, fuera_mes = datos
     dias_mes = calendar.monthrange(int(anio), int(mes))[1]
     fest = [str(d) for d in festivos_colombia(int(anio)) if d.month == int(mes)]
     festivos = {"inicio": "%s-%s-01" % (anio, mes), "lista": fest}
@@ -556,6 +564,7 @@ def calcular_mes(anio, mes):
         "generado": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "tiene": {"compras": c is not None, "inventario": i is not None, "nomina": n is not None,
                   "traslados": mov is not None, "temporales": tm is not None},
+        "fuera_mes": fuera_mes,
         "correcciones": detalle_correcciones(v),
         "empresa": alcance(v, v_ant, c, i, n, maestro, dias_mes, festivos, mov, None, tm),
         "pdv": {},

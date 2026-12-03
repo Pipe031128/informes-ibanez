@@ -26,14 +26,24 @@ def titulo(t):
     print("\n" + "=" * 90 + "\n" + t + "\n" + "=" * 90)
 
 
+def solo_mes(df, nombre):
+    """Igual que el informe: descarta las filas fechadas fuera del mes y lo avisa."""
+    print("filas", len(df), "| fechas", df.fecha.min(), "a", df.fecha.max())
+    df2, fuera = L.solo_mes(df, ANIO, MES)
+    if fuera:
+        valor = df.loc[~df.fecha.str.startswith(ANIO + "-" + MES), "valor"].sum()
+        print("  AVISO " + nombre + ": " + str(fuera["filas"]) + " filas fuera del mes (" + ", ".join(fuera["fechas"])
+              + "), valor {:,.0f}: se descartan (el informe también)".format(valor))
+    return df2
+
+
 maestro = L.leer_maestro()
 maestro["cat_cod"] = maestro["categoria"].str[:4]
 refs = set(maestro["referencia"])
 
 # ------------------------------------------------------------------- VENTAS
 titulo("VENTAS")
-v = L.leer_ventas(ANIO, MES, carpeta("Ventas"))
-print("filas", len(v), "| fechas", v.fecha.min(), "a", v.fecha.max())
+v = solo_mes(L.leer_ventas(ANIO, MES, carpeta("Ventas")), "ventas")
 print("Estado:", v.estado.value_counts().to_dict())
 print("Bodega != C.O.:", (v.bodega != v.pdv).sum())
 v["en_maestro"] = v.referencia.isin(refs)
@@ -92,8 +102,7 @@ print(arroz.sort_values("valor", ascending=False).head(10)[["descripcion", "valo
 
 # ------------------------------------------------------------------ COMPRAS
 titulo("COMPRAS")
-c = L.leer_compras(ANIO, MES, carpeta("Compras"))
-print("filas", len(c), "| fechas", c.fecha.min(), "a", c.fecha.max())
+c = solo_mes(L.leer_compras(ANIO, MES, carpeta("Compras")), "compras")
 print("Tipos de documento:\n", c.groupby("tipo_doc").agg(filas=("valor", "size"), valor=("valor", "sum"),
                                                        negativos=("valor", lambda s: (s < 0).sum())).to_string())
 print("Bodega != C.O. docto.:", (c.bodega != c.pdv).sum())

@@ -52,6 +52,21 @@ def leer_txt(ruta):
     return limpiar(df)
 
 
+def solo_mes(df, anio, mes):
+    """Deja solo las filas fechadas en el mes de la carpeta. Algunos exports traen días del mes
+    siguiente (p. ej. ventas de noviembre con el 1 y 2 de diciembre): si se dejaran, esos días se
+    contarían dos veces cuando llegue el archivo del mes siguiente.
+    Devuelve (df_filtrado, {"filas", "fechas"} de lo descartado o None)."""
+    if df is None:
+        return None, None
+    dentro = df["fecha"].str.startswith(anio + "-" + mes)
+    if dentro.all():
+        return df, None
+    fuera = df[~dentro]
+    return df[dentro].reset_index(drop=True), {"filas": int(len(fuera)),
+                                                 "fechas": sorted(fuera["fecha"].unique().tolist())}
+
+
 def meses_disponibles(tipo):
     """[(AAAA, MM, ruta_carpeta)] de las carpetas de mes que tienen archivos."""
     base = DATOS / tipo
@@ -201,7 +216,8 @@ TIPOS_AJUSTE = ("CAI", "ACF", "CEI")
 
 
 def pdv_de_bodega(serie):
-    """Bodega -> PDV: '005' -> '005'; bodegas 103, 104, 107 -> 003, 004, 007."""
+    """Bodega -> PDV: '005' -> '005'; bodegas 1xx -> 0xx (103 -> 003). Desde noviembre 2026 todas
+    las bodegas vienen como 101-108; en abril eran 001-008 más las auxiliares 103, 104 y 107."""
     b = serie.astype(str).str.strip()
     alterna = "0" + b.str[1:]
     return b.where(b.isin(list(PDVS)), alterna.where(b.str.startswith("1") & alterna.isin(list(PDVS)), b))

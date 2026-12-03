@@ -11,13 +11,23 @@ descartó.)
   007 López, 008 Turbo.
 - Cambio de sistema SIESA el 5-mar-2026. Los informes arrancan en **abril 2026**. Soportan varios
   meses: selector de mes, comparación contra el mes anterior y tendencia desde abril (las gráficas
-  de tendencia muestran un aviso mientras haya un solo mes). Comparación contra el mismo mes del
-  año anterior solo desde abril 2027.
+  de tendencia muestran un aviso mientras haya un solo mes).
+  - "vs mes anterior" es **solo** contra el mes calendario inmediatamente anterior (nov vs oct). Si no
+    está cargado no se compara contra otro: se muestra "Sin mes anterior cargado (octubre 2026)".
+  - Las tendencias usan un eje continuo de meses: los meses no cargados quedan como hueco (la línea
+    se corta; no une abril con noviembre como si fueran seguidos).
+  - Comparación contra el mismo mes del año anterior solo desde abril 2027.
 - Los informes acumulan meses: cada mes nuevo se agrega sin borrar los anteriores
-  (`historico/AAAA-MM.json` conserva cada mes aunque cambie `Datos/`).
+  (`historico/AAAA-MM.json` conserva cada mes aunque cambie `Datos/`). Todo mes que tenga ventas en
+  `Datos/` se recalcula completo en cada generación (agregar un archivo faltante, p. ej. temporales,
+  actualiza ese mes); solo los meses que ya no están en `Datos/` quedan congelados en `historico/`.
 
 ## Datos (`Datos/`, organizada como `Datos/<Tipo>/<AAAA>/<MM_Mes>/`)
 El mes de cada archivo se toma de la carpeta; se ignoran las carpetas de mes vacías.
+**Filas fechadas fuera del mes se descartan** (`lectura.solo_mes`): el export de ventas y compras de
+noviembre 2026 trajo días de diciembre; si se dejaran, se contarían dos veces. Se avisa en consola.
+**Bodegas**: desde noviembre 2026 vienen como 101–108 (antes 001–008 más las auxiliares 103, 104,
+107); toda bodega 1xx → PDV 0xx (`lectura.pdv_de_bodega`).
 Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
 (`$5.800,00` → 5800.00), columna vacía al final. Quitar espacios sobrantes en todos los campos.
 
@@ -42,9 +52,9 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
    CEA = compras; CDC = devoluciones a proveedor (negativas);
    **CAV = "AJUSTE COMPRAS MAYOR/MENOR VALOR"**: va dentro de las compras netas y se muestra como
    línea aparte. Compras netas = CEA + CDC + CAV.
-4. **Inventario/** — al cierre del mes. PDV según `C.O. bodega` (bodegas 103, 104, 107 → PDV 003,
-   004, 007). Valor = `Costo prom. tot. (ins)`. Ignorar Ubicación, Lote y `colgap`. Si un mes no
-   tiene inventario, el informe funciona igual (la sección muestra un aviso).
+4. **Inventario/** — al cierre del mes. PDV según `C.O. bodega` (bodegas 1xx → PDV 0xx). Valor =
+   `Costo prom. tot. (ins)`. Ignorar Ubicación, Lote y `colgap`. Si un mes no tiene inventario,
+   el informe funciona igual (la sección muestra un aviso).
 5. **Nomina/** — `Nomina_<PDV>_<MM>.xlsx`, PDV del nombre. Empleado = `Tercero` + `Descripción`.
    Concepto en `Descripción Concepto`; valores en `Devengo` y `Deducción`. Cada empleado toma el
    cargo (`Cargo movimiento`) que aparezca en sus filas; si no aparece en ninguna: "SIN CARGO".
@@ -55,7 +65,7 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
    inventario del mes (~475.000 filas, ~100 MB). En la caché (`cache/movimientos/`) solo se guardan
    los tipos que se usan. Columnas: `Tipo docto.`, `Bodega`, `C.O. movto.`, `Fecha`, `Referencia`,
    `Entradas (inv.)`, `Salidas (inv.)`, `Costo entradas (prom.)`, `Costo salidas (prom.)`.
-   PDV = `Bodega` (103, 104, 107 → 003, 004, 007).
+   PDV = `Bodega` (1xx → 0xx).
    - **Traslados**: CTS (tránsito salida: la bodega es la que envía; el documento NO dice el
      destino), CTE (tránsito entrada: la bodega es la que recibe y `C.O. movto.` el PDV que envió),
      CTD (transferencia directa: una fila de salida y otra de entrada; el otro lado se empareja por
@@ -82,6 +92,9 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
    columna de tercero/detalle), detalle, débito y crédito. **Valor del mes = débitos − créditos de
    las filas de pago. NUNCA usar el saldo inicial ni el final** (son acumulados del año).
    Personas = cédulas distintas (en la empresa, una persona que trabajó en varios PDV cuenta una vez).
+   **Si falta el archivo del mes**: no es $0 sino "Temporales: pendiente" (`tem_pendiente`); el costo
+   de personal total, su % de la venta y la venta por persona se marcan "parcial (sin temporales)"
+   (`cp_parcial`) y no se comparan contra el mes anterior.
 
 ## Reglas de negocio
 - Categorías **0046 CARNES ATENDIDAS EXPENDIO** y **0045 PANADERIA Y RESPOSTERIA**: sus ventas

@@ -92,3 +92,6 @@ tr.total td { font-weight: 650; background: var(--surface-2); }
 #errores { display: none; background: #fde7e7; color: #8a1010; padding: 10px; margin: 10px 16px; border-radius: 6px; }
 footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px 16px 30px; }
 @media print { header.cab { position: static; } nav.secc, .ctrl { display: none; } .tabla-wrap { max-height: none; } }
+.graf rect.sin-dato { fill: var(--surface-2); opacity: .7; }
+.graf text.sin-dato { fill: var(--muted); font-style: italic; }
+.kpi .marca { margin: 0 0 4px; }

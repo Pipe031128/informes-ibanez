@@ -118,6 +118,11 @@ def calcular_todo():
         faltan = [t for t, ok in r["tiene"].items() if not ok]
         if faltan:
             print("  sin datos de: " + ", ".join(faltan))
+        if not r["tiene"]["temporales"]:
+            print("  AVISO: temporales pendiente -> costo de personal marcado como parcial (sin temporales)")
+        for tipo, x in r.get("fuera_mes", {}).items():
+            print("  AVISO: " + tipo + ": se descartaron " + str(x["filas"]) + " filas fechadas fuera del mes ("
+                  + ", ".join(x["fechas"]) + ")")
     return C.cargar_historico()
 
 

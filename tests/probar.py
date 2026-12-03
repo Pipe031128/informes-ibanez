@@ -59,8 +59,19 @@ def filas_txt(ruta):
 EXCL_REL = ("0043", "0045", "0046")  # fuera de la relación compras ajustadas / costo de ventas
 
 
+def pdv_bodega(b):
+    """Bodega -> PDV: 001-008 tal cual; 1xx -> 0xx (101-108 desde nov-2026; 103, 104, 107 en abril)."""
+    return "0" + b[1:] if len(b) == 3 and b.startswith("1") else b
+
+
 def recalcular(mes_dir):
-    """Devuelve totales por PDV de un mes, leyendo directamente los archivos de Datos/."""
+    """Devuelve totales por PDV de un mes, leyendo directamente los archivos de Datos/.
+    Solo cuenta las filas fechadas dentro del mes de la carpeta (d/mm/aaaa: el día viene sin cero)."""
+    anio, mm = mes_dir.split("/")[0], os.path.basename(mes_dir)[:2]
+
+    def del_mes(f):
+        p = f["Fecha"].strip().split("/")
+        return len(p) == 3 and int(p[1]) == int(mm) and p[2] == anio
     maestro = {}
     for f in filas_txt(RAIZ / "Datos" / "Lista Items" / "Lista Items.txt"):
         maestro[f["Referencia"].strip()] = f["CATEGORIA"].strip()[:4]
@@ -68,6 +79,8 @@ def recalcular(mes_dir):
     rv = glob.glob(str(RAIZ / "Datos" / "Ventas" / mes_dir / "*.txt"))
     for ruta in rv:
         for f in filas_txt(ruta):
+            if not del_mes(f):
+                continue
             p, ref = f["C.O."].strip(), f["Referencia"].strip()
             val = numero(f["Valor subtotal local"])
             if ref not in maestro:
@@ -79,6 +92,8 @@ def recalcular(mes_dir):
                 t[p]["costo"] += numero(f["Costo promedio uni. inst"]) * numero(f["Cantidad inv."])
     for ruta in glob.glob(str(RAIZ / "Datos" / "Compras" / mes_dir / "*.txt")):
         for f in filas_txt(ruta):
+            if not del_mes(f):
+                continue
             pc, val = f["C.O. docto."].strip(), numero(f["Valor subtotal local"])
             cat = maestro.get(f["Item resumen"].strip().split(" ")[0], "")
             t[pc]["compras"] += val
@@ -113,10 +128,9 @@ def recalcular(mes_dir):
     for ruta in glob.glob(str(RAIZ / "Datos" / "Traslado_Inventario" / mes_dir / "*.txt")):
         for f in filas_txt(ruta):
             tipo = f["Tipo docto."].strip()
-            if tipo not in ("CTS", "CTE", "CTD", "CAI", "ACF", "CEI"):
+            if tipo not in ("CTS", "CTE", "CTD", "CAI", "ACF", "CEI") or not del_mes(f):
                 continue
-            b = f["Bodega"].strip()
-            p = {"103": "003", "104": "004", "107": "007"}.get(b, b)
+            p = pdv_bodega(f["Bodega"].strip())
             ent, sal = numero(f["Costo entradas (prom.)"]), numero(f["Costo salidas (prom.)"])
             if tipo in ("CTS", "CTE", "CTD"):
                 t[p]["rec"] += ent
@@ -124,7 +138,7 @@ def recalcular(mes_dir):
                 t[p][tipo.lower()] += ent + sal
                 if maestro.get(f["Referencia"].strip(), "") not in EXCL_REL:
                     t[p]["tras_rel"] += ent - sal
-                if tipo == "CTE" and f["C.O. movto."].strip() == "001":
+                if tipo == "CTE" and pdv_bodega(f["C.O. movto."].strip()) == "001":
                     t[p]["cte_desde_001"] += ent
             else:
                 t[p]["aj_" + tipo] += ent - sal
@@ -202,6 +216,21 @@ def main():
                        str((x["tem_valor"], x["tem_pagos"], x["tem_personas"])))
                 prueba(mes + " PDV " + p + " costo de personal = nómina + temporales",
                        cerca(x["cp_total"], (x["nom_devengo"] or 0) + x["tem_valor"]))
+        # el histórico debe reflejar los archivos que hay hoy en Datos/ (no quedar congelado)
+        hay = {tipo: bool(glob.glob(str(RAIZ / "Datos" / carpeta / a / (m + "_*") / "*.*")))
+               for tipo, carpeta in (("compras", "Compras"), ("inventario", "Inventario"), ("nomina", "Nomina"),
+                                     ("traslados", "Traslado_Inventario"), ("temporales", "Temporales"))}
+        prueba(mes + " historico/ al día con los archivos de Datos/", r["tiene"] == hay, str((r["tiene"], hay)))
+        for p, b in list(r["pdv"].items()) + [("empresa", r["empresa"])]:
+            x = b["kpi"]
+            if not r["tiene"]["temporales"]:
+                prueba(mes + " " + p + " temporales pendiente (no $0) y costo de personal parcial",
+                       x.get("tem_pendiente") is True and x["tem_valor"] is None
+                       and x.get("cp_parcial") is (x["nom_devengo"] is not None))
+            else:
+                prueba(mes + " " + p + " temporales cargados (valor numérico, no pendiente)",
+                       x.get("tem_pendiente") is False and x["tem_valor"] is not None
+                       and x.get("cp_parcial") is (x["nom_devengo"] is None))
         tot = lambda c: sum(t[p][c] for p in t)  # noqa: E731
         prueba(mes + " empresa venta mercancía", cerca(e["venta_merc"], tot("merc")))
         prueba(mes + " empresa margen", abs(e["margen"] - 100 * (tot("vc") - tot("costo")) / tot("vc")) < 0.05)
