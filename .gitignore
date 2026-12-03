@@ -1,0 +1,17 @@
+# Datos fuente de SIESA y nómina: NUNCA se suben
+Datos/
+# Caché de conversión (CSV livianos)
+cache/
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Varios
+*.log
+~$*
+.claude/settings.local.json
+# Salidas locales sin cifrar y datos agregados: nunca se suben
+revision/
+historico/
+# Cifras de la empresa usadas en las pruebas
+tests/esperados_local.json
