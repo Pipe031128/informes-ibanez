@@ -281,6 +281,11 @@ def main():
                 prueba(mes + " verificado: " + c, cerca(e[c], v, 0.05 if c == "margen" else 2), str(e[c]))
             prueba(mes + " verificado: venta de mercancía de los 8 PDV",
                    all(cerca(r["pdv"][p]["kpi"]["venta_merc"], v) for p, v in esp["venta_merc_pdv"].items()))
+            for campo, nombre in (("compras_netas", "compras netas"), ("inventario", "inventario"),
+                                  ("nom_devengo", "nómina devengada"), ("nom_empleados", "empleados de nómina")):
+                if campo + "_pdv" in esp:
+                    malos = [p for p, v in esp[campo + "_pdv"].items() if not cerca(r["pdv"][p]["kpi"][campo], v)]
+                    prueba(mes + " verificado: " + nombre + " de los 8 PDV", not malos, ", ".join(malos))
             for p, v in esp.get("cts_pdv", {}).items():
                 prueba(mes + " verificado: traslados enviados CTS del " + p + " (± $ 0,1 M)", cerca(t[p]["cts"], v, 100000), str(round(t[p]["cts"])))
             for p, v in esp.get("cte_desde_001_pdv", {}).items():
