@@ -134,23 +134,40 @@ def recalcular(mes_dir):
         t[p]["emp"] += len(emp)
         wb.close()
     # movimientos de inventario: traslados (CTS, CTE, CTD) y ajustes (CAI, ACF, CEI)
+    filas_mov = []
+    lados_ctd = defaultdict(set)  # (fecha, referencia, cantidad, "ent"/"sal") -> PDV de ese lado
     for ruta in glob.glob(str(RAIZ / "Datos" / "Traslado_Inventario" / mes_dir / "*.txt")):
         for f in filas_txt(ruta):
             tipo = f["Tipo docto."].strip()
             if tipo not in ("CTS", "CTE", "CTD", "CAI", "ACF", "CEI") or not del_mes(f):
                 continue
-            p = pdv_bodega(f["Bodega"].strip())
-            ent, sal = numero(f["Costo entradas (prom.)"]), numero(f["Costo salidas (prom.)"])
-            if tipo in ("CTS", "CTE", "CTD"):
-                t[p]["rec"] += ent
-                t[p]["env"] += sal
-                t[p][tipo.lower()] += ent + sal
-                if maestro.get(f["Referencia"].strip(), "") not in EXCL_REL:
-                    t[p]["tras_rel"] += ent - sal
-                if tipo == "CTE" and pdv_bodega(f["C.O. movto."].strip()) == "001":
-                    t[p]["cte_desde_001"] += ent
-            else:
-                t[p]["aj_" + tipo] += ent - sal
+            filas_mov.append(f)
+            if tipo == "CTD":
+                qe, qs = numero(f["Entradas (inv.)"]), numero(f["Salidas (inv.)"])
+                lados_ctd[(f["Fecha"].strip(), f["Referencia"].strip(), qe or qs, "ent" if qe > 0 else "sal")].add(
+                    pdv_bodega(f["Bodega"].strip()))
+    for f in filas_mov:
+        tipo = f["Tipo docto."].strip()
+        p = pdv_bodega(f["Bodega"].strip())
+        ent, sal = numero(f["Costo entradas (prom.)"]), numero(f["Costo salidas (prom.)"])
+        # traslados entre bodegas del mismo PDV (006 -> 106): no son traslados entre PDV
+        if tipo == "CTE" and pdv_bodega(f["C.O. movto."].strip()) == p:
+            continue
+        if tipo == "CTD":
+            qe, qs = numero(f["Entradas (inv.)"]), numero(f["Salidas (inv.)"])
+            otro = lados_ctd.get((f["Fecha"].strip(), f["Referencia"].strip(), qe or qs, "sal" if qe > 0 else "ent"), set())
+            if otro == {p}:
+                continue
+        if tipo in ("CTS", "CTE", "CTD"):
+            t[p]["rec"] += ent
+            t[p]["env"] += sal
+            t[p][tipo.lower()] += ent + sal
+            if maestro.get(f["Referencia"].strip(), "") not in EXCL_REL:
+                t[p]["tras_rel"] += ent - sal
+            if tipo == "CTE" and pdv_bodega(f["C.O. movto."].strip()) == "001":
+                t[p]["cte_desde_001"] += ent
+        else:
+            t[p]["aj_" + tipo] += ent - sal
     # temporales: filas de pago del auxiliar (Documento tipo 001-FDS-00013791)
     cedulas = defaultdict(set)
     for ruta in glob.glob(str(RAIZ / "Datos" / "Temporales" / mes_dir / "*.xls")):
@@ -525,14 +542,41 @@ def probar_revision():
     stats["2026-08"]["001"]["terceros"].add("002-3")
     res = R.Resultado()
     R.revisar_nomina(stats, res)
-    e = list(res.errores.values())
-    prueba("Revisión: un empleado en la nómina de dos PDV el mismo mes es ERROR",
-           len(e) == 1 and "1 empleado aparece" in e[0]["problema"], str(e))
+    prueba("Revisión: un empleado en la nómina de dos PDV el mismo mes es AVISO (puede ser un traslado), no error",
+           not res.errores and any("1 empleado aparece" in x["texto"] for x in res.avisos), str((res.errores, res.avisos)))
     stats["2026-06"]["001"]["devengo"] = 150  # prima de junio: ~1,45 veces, no es error
     stats["2026-08"]["001"]["terceros"].discard("002-3")
     res = R.Resultado()
     R.revisar_nomina(stats, res)
     prueba("Revisión: nómina normal y prima de junio (~1,5 veces) no son error", not res.errores, str(res.errores))
+
+    # inventario con existencia negativa y valor positivo: aviso con PDV, bodega y qué hacer
+    import pandas as pd
+    inv = pd.DataFrame({"pdv": ["004", "004", "004", "008"], "bodega": ["004", "104", "104", "108"],
+                        "referencia": ["R1", "R1", "R2", "R3"], "descripcion": ["PRUEBA UNO"] * 2 + ["PRUEBA DOS", "PRUEBA TRES"],
+                        "existencia": [10.0, -50.0, 5.0, 1.0], "valor": [5000.0, 90000.0, 7000.0, -76.0]})
+    res = R.Resultado()
+    R.revisar_signo_inventario(inv, "Datos\\Inventario\\2026\\09_Septiembre\\Inventario_09.txt", "2026-09", res)
+    prueba("Revisión: inventario con existencia negativa y valor positivo es AVISO (bodega y qué hacer); montos mínimos no",
+           not res.errores and len(res.avisos) == 1 and "PDV 004" in res.avisos[0]["texto"] and "bodega 104" in res.avisos[0]["texto"]
+           and "SEPTIEMBRE" in res.avisos[0]["accion"], str(res.avisos))
+
+    # traslados: emparejamiento de CTD y movimientos entre bodegas del mismo PDV
+    import calculos as CC
+    mov = pd.DataFrame({
+        "tipo": ["CTD"] * 8 + ["CTE"],
+        "pdv": ["001", "007", "001", "007", "007", "001", "006", "006", "005"],
+        "co_movto": ["001", "007", "001", "007", "007", "001", "006", "006", "005"],
+        "fecha": ["2026-10-18"] * 6 + ["2026-06-30"] * 2 + ["2026-06-02"],
+        "referencia": ["R"] * 9, "q_ent": [0, 20, 0, 20, 0, 20, 0, 9, 1], "q_sal": [20, 0, 20, 0, 20, 0, 9, 0, 0],
+        "costo_ent": [0, 200, 0, 200, 0, 200, 0, 90, 10], "costo_sal": [200, 0, 200, 0, 200, 0, 90, 0, 0]})
+    m = CC.preparar_movimientos(mov, pd.DataFrame({"referencia": ["R"], "cat": ["0001"], "categoria": ["0001 X"]}))
+    prueba("Traslados: CTD con la misma fecha, producto y cantidad en los dos sentidos se emparejan con el otro PDV",
+           list(m.contra[:6]) == ["007", "001", "007", "001", "001", "007"] and not m.interno[:6].any(), str(list(m.contra)))
+    prueba("Traslados: movimiento entre bodegas del mismo PDV (006 -> 106) y CTE del propio PDV no cuentan como traslados",
+           list(m.interno[6:]) == [True, True, True], str(list(m.interno)))
+    t6 = CC.bloque_traslados(m, "006", None, 0)
+    prueba("Traslados: el PDV no se recibe ni se envía a sí mismo", t6["recibidos"] == 0 and t6["enviados"] == 0, str(t6))
 
     # faltantes: aviso, no error
     res = R.Resultado()

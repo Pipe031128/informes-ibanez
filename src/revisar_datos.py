@@ -6,11 +6,11 @@ ERROR (no se genera ni se publica nada):
   - nombre de archivo o de carpeta que no sigue la convención (el programa no lo leería bien);
   - archivo con la mayoría de sus filas fechadas en otro mes ("parece ser de junio, no de julio");
   - archivo idéntico (mismo contenido) a otro de otro mes;
-  - nómina: un mismo empleado (Tercero) en archivos de dos PDV el mismo mes, o un PDV con más del doble
-    de empleados o de devengado que su promedio de los otros meses;
+  - nómina: un PDV con más del doble de empleados o de devengado que su promedio de los otros meses;
   - archivo que no se puede leer (columnas distintas, export equivocado).
 AVISO (se publica igual): archivos faltantes por mes, PDV con ventas incompletas, filas fuera del mes
-que se descartan.
+que se descartan, empleado en la nómina de dos PDV el mismo mes, producto del inventario con existencia y valor
+de signos opuestos.
 
 El resultado queda en cache/estado/revision.json para el resumen final (src/resumen.py).
 Las funciones revisar_* son puras (reciben datos ya leídos) para poder probarlas con datos sintéticos.
@@ -42,6 +42,7 @@ TIPOS = {
 CON_FECHA = ("Ventas", "Compras", "Traslado_Inventario", "Temporales")
 IGNORAR = ("desktop.ini", "thumbs.db", ".ds_store")
 VECES_NOMINA = 2  # más del doble del promedio de los otros meses -> ERROR
+SIGNO_INVENTARIO_MIN = 10000  # valor mínimo ($) para avisar de existencia y valor con signos opuestos
 
 
 # ------------------------------------------------------------------ utilidades
@@ -303,13 +304,14 @@ def revisar_nomina(stats, res):
                 if p in anormales or q in anormales or (q, p) in hechos:
                     continue
                 hechos.add((p, q))
+                # AVISO, no error: puede ser un traslado real de un empleado a mitad de mes
                 a, b = por_pdv[p]["archivo"], por_pdv[q]["archivo"]
-                res.error(a + " y " + os.path.basename(b),
-                          str(n) + (" empleado aparece" if n == 1 else " empleados aparecen") + " en la nómina de "
-                          + nombre_mes(am) + " de dos PDV (" + p + " " + L.PDVS.get(p, "") + " y " + q + " " + L.PDVS.get(q, "")
-                          + "). Un empleado no debería estar en dos puntos el mismo mes.",
-                          "Revise cuál de los dos archivos trae empleados del otro punto, descárguelo de nuevo y reemplácelo en "
-                          + os.path.dirname(a) + "\\.")
+                res.aviso(str(n) + (" empleado aparece" if n == 1 else " empleados aparecen") + " en la nómina de "
+                          + nombre_mes(am) + " de dos PDV (" + os.path.basename(a) + " y " + os.path.basename(b)
+                          + "): su costo se reparte entre " + p + " " + L.PDVS.get(p, "") + " y " + q + " "
+                          + L.PDVS.get(q, "") + ".",
+                          "Si fue un traslado del empleado a mitad de mes, está bien. Si no, descargue de nuevo el archivo "
+                          "que trae empleados del otro punto y reemplácelo en " + os.path.dirname(a) + "\\.")
 
 
 # --------------------------------------------------------------- 5. faltantes
@@ -349,6 +351,33 @@ def revisar_faltantes(validos, res, base=None):
 
 
 # ------------------------------------------------------- 6. ventas incompletas
+def revisar_signo_inventario(inv, archivo, am, res):
+    """inv: inventario del mes (pdv, bodega, referencia, descripcion, existencia, valor).
+    Producto con existencia negativa y valor positivo (o al revés) en un PDV -> AVISO: SIESA tiene mal costeado
+    ese saldo. El informe lo muestra en "existencias negativas" y no en el ABC; el total de inventario es el
+    de SIESA (la diferencia es pequeña), por eso no es error."""
+    g = inv.groupby(["pdv", "referencia"]).agg(e=("existencia", "sum"), val=("valor", "sum"),
+                                               d=("descripcion", "first")).reset_index()
+    raros = g[(((g.e < 0) & (g.val > 0)) | ((g.e > 0) & (g.val < 0))) & (g.val.abs() >= SIGNO_INVENTARIO_MIN)]
+    for p, x in raros.groupby("pdv"):
+        detalle = []
+        bodegas = set()
+        for r in x.itertuples(index=False):
+            filas = inv[(inv.pdv == p) & (inv.referencia == r.referencia)]
+            malas = filas[((filas.existencia < 0) & (filas.valor > 0)) | ((filas.existencia > 0) & (filas.valor < 0))]
+            bodegas |= set(malas.bodega)
+            detalle.append(r.referencia + " " + str(r.d)[:40] + " (" + "; ".join(
+                "bodega " + b.bodega + ": " + miles(b.existencia) + " " + "unidades, $ " + miles(b.valor)
+                for b in (malas if len(malas) else filas).itertuples(index=False)) + ")")
+        signo = "existencia negativa con valor positivo" if (x.e < 0).all() else "existencia y valor con signos opuestos"
+        res.aviso("Inventario de " + nombre_mes(am) + ", PDV " + p + " " + L.PDVS.get(p, "") + ": " + str(len(x))
+                  + (" producto tiene " if len(x) == 1 else " productos tienen ") + signo + ": " + "; ".join(detalle[:3])
+                  + ". SIESA no está costeando bien ese saldo; el informe lo muestra en existencias negativas y no en el ABC.",
+                  "Revise en SIESA el saldo y el costo de ese producto en la bodega " + ", ".join(sorted(bodegas))
+                  + " (ajuste de inventario) y, cuando lo corrija, descargue de nuevo el inventario de " + mes_mayus(am)
+                  + " y reemplace " + archivo + ".")
+
+
 def revisar_ventas_incompletas(diarios, res):
     """diarios: {am: {pdv: [{"f", "v"}]}} -> AVISO por PDV con ventas incompletas."""
     import calculos as C
@@ -445,6 +474,20 @@ def revisar(datos=None, verbose=True):
             stats[am][p] = {"archivo": ruta_txt(f, base), "terceros": set(d["tercero"]),
                             "devengo": float(d["devengo"].astype(float).sum())}
     revisar_nomina(stats, res)
+
+    # inventario: existencia y valor con signos opuestos (dato de SIESA)
+    for (tipo, am), rutas in sorted(validos.items()):
+        if tipo != "Inventario":
+            continue
+        a, m = am.split("-")
+        archivo = ruta_txt(rutas[0], base)
+        try:
+            inv = L.leer_inventario(a, m, rutas[0].parent)
+        except Exception as e:  # noqa: BLE001
+            res.error(archivo, "No se pudo leer: " + describir_excepcion(e) + ".",
+                      "Descargue de nuevo el inventario de " + mes_mayus(am) + " y reemplace " + archivo + ".")
+            continue
+        revisar_signo_inventario(inv, archivo, am, res)
 
     revisar_ventas_incompletas(diarios, res)
     return res.como_dict(meses)

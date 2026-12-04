@@ -69,7 +69,12 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
    - **Traslados**: CTS (tránsito salida: la bodega es la que envía; el documento NO dice el
      destino), CTE (tránsito entrada: la bodega es la que recibe y `C.O. movto.` el PDV que envió),
      CTD (transferencia directa: una fila de salida y otra de entrada; el otro lado se empareja por
-     fecha + referencia + cantidad). Recibidos = costo de entradas; enviados = costo de salidas.
+     fecha + referencia + cantidad; si con esa llave hay varios PDV del otro lado, p. ej. envíos en los
+     dos sentidos el mismo día, se prefiere un PDV distinto al propio). Recibidos = costo de entradas;
+     enviados = costo de salidas.
+   - **Traslados entre bodegas del mismo PDV** (CTD cuyo otro lado es el mismo PDV, p. ej. 006 -> 106 al
+     pasar a las bodegas 1xx; CTE con `C.O. movto.` = el propio PDV) son `interno` y **no cuentan** como
+     recibidos ni enviados (en junio 2026 el 006 tuvo uno grande; las compras ajustadas no cambian).
      No hay número de documento que una CTS con su CTE: el destino de lo enviado se toma de las
      entradas registradas por los demás PDV y la diferencia se muestra "en tránsito / otro mes".
    - El 001 Ortiz compra para otros PDV y traslada. **Compras ajustadas = compras netas + traslados
@@ -122,7 +127,9 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
   (costo de personal / venta, venta por persona). Sin nombres ni cédulas. **No agrupar cargos
   pequeños** (el informe solo lo ve el gerente general).
 - Inventario: días de inventario = inventario / costo de ventas del mes × días del mes;
-  ABC = Pareto sobre el valor (A 80 %, B 15 %, C 5 %); sobrestock = cobertura > 90 días;
+  ABC = Pareto sobre el valor (A 80 %, B 15 %, C 5 %) de los productos con valor > 0 y existencia ≥ 0 (un
+  producto con existencia negativa va en "negativas" aunque SIESA le dé valor positivo; no va en los dos);
+  sobrestock = cobertura > 90 días;
   riesgo de quiebre = productos del 80 % de la venta con cobertura < 5 días. Tabla de productos con su
   clase ABC (filtro A/B/C y buscador); por tamaño, solo se incluye en los últimos 3 meses
   (`MESES_DETALLE_ABC` en `generar.py`) y la tabla dibuja máximo 400 filas a la vez.
@@ -136,11 +143,14 @@ genera ni se publica nada.
   carpeta; se sugiere el nombre correcto cuando se puede, ej. `Nomina_01_08` -> `Nomina_001_08`; se
   ignoran `~$*`, `desktop.ini`); archivo con la **mayoría** de filas de otro mes (ventas, compras,
   movimientos, temporales: "parece ser de junio, no de julio"); archivo **idéntico** (md5) a otro de otro
-  mes (se culpa al que tiene fechas de otro mes; sin fechas, al de mes posterior); nómina con un mismo
-  Tercero en dos PDV el mismo mes, o un PDV con más del doble (`VECES_NOMINA`) de empleados o devengado
-  que su promedio de los otros meses (la prima de junio, ~1,5 veces, no alcanza); archivo que no se puede leer.
+  mes (se culpa al que tiene fechas de otro mes; sin fechas, al de mes posterior); nómina de un PDV con más
+  del doble (`VECES_NOMINA`) de empleados o devengado que su promedio de los otros meses (la prima de junio,
+  ~1,5 veces, no alcanza); archivo que no se puede leer.
 - **AVISO** (se publica igual): archivos faltantes por mes (agrupados por tipo), PDV con ventas incompletas
-  (`calculos.ventas_incompletas`), unas pocas filas de otro mes (se descartan, ver `lectura.solo_mes`).
+  (`calculos.ventas_incompletas`), unas pocas filas de otro mes (se descartan, ver `lectura.solo_mes`), un
+  mismo Tercero en la nómina de dos PDV el mismo mes (puede ser un traslado real), y productos del inventario
+  con existencia y valor de signos opuestos en un PDV (≥ `SIGNO_INVENTARIO_MIN`; SIESA tiene mal costeado ese
+  saldo: se dice la bodega y que se corrija con un ajuste y se descargue de nuevo el inventario).
 - Las fechas se leen de la caché con `columnas=` (`lectura.con_cache`): si el archivo es nuevo, la
   revisión lo convierte y el cálculo ya lo encuentra listo. Las funciones `revisar_*` son puras (se
   prueban con datos sintéticos en la sección 9 de `tests/probar.py`).

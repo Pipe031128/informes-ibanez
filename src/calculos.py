@@ -353,8 +353,9 @@ def bloque_inventario(i, prod, maestro, dias_mes, costo_mes_cc, cats_costo, deta
     g["sin_costo"] = g.cat.isin(SIN_COSTO)
     g["cob"] = np.where(g.q > 0, g.e / (g.q / dias_mes), np.nan)   # días de cobertura por unidades
 
-    # ABC por valor de inventario (Pareto)
-    pos = g[g.val > 0].sort_values("val", ascending=False).copy()
+    # ABC por valor de inventario (Pareto). Los productos con existencia negativa van en "negativas" aunque
+    # SIESA les dé valor positivo (dato inconsistente que avisa la revisión de archivos): no van también en el ABC.
+    pos = g[(g.val > 0) & (g.e >= 0)].sort_values("val", ascending=False).copy()
     tot = pos.val.sum()
     pos["acum"] = 100 * pos.val.cumsum() / tot if tot else 0
     pos["abc"] = np.where(pos.acum <= 80, "A", np.where(pos.acum <= 95, "B", "C"))
@@ -403,17 +404,31 @@ def bloque_inventario(i, prod, maestro, dias_mes, costo_mes_cc, cats_costo, deta
 # ------------------------------------------------ traslados entre PDV y ajustes
 def preparar_movimientos(mov, maestro):
     """Agrega categoría y la contraparte de cada traslado:
-    CTE -> PDV que envió (C.O. movto.); CTD -> PDV del otro lado (misma fecha, referencia y cantidad)."""
+    CTE -> PDV que envió (C.O. movto.); CTD -> PDV del otro lado (misma fecha, referencia y cantidad).
+    Si con la misma llave hay varios PDV del otro lado (p. ej. 001 envía dos veces 20 unidades al 007 y el 007
+    devuelve 20 el mismo día), se prefiere un PDV distinto al propio: el mismo PDV solo cuando no hay otro.
+    "interno" = traslado entre bodegas del mismo PDV (p. ej. 006 -> 106): no es un traslado entre PDV."""
     mov = mov.merge(maestro[["referencia", "cat", "categoria"]], on="referencia", how="left")
     mov["contra"] = np.where(mov.tipo == "CTE", mov.co_movto, "")
     ctd = mov[mov.tipo == "CTD"]
     if len(ctd):
         sal = ctd[ctd.q_sal > 0]
         ent = ctd[ctd.q_ent > 0]
-        de_sal = {(f, r, q): p for f, r, q, p in zip(sal.fecha, sal.referencia, sal.q_sal, sal.pdv)}
-        de_ent = {(f, r, q): p for f, r, q, p in zip(ent.fecha, ent.referencia, ent.q_ent, ent.pdv)}
-        mov.loc[ent.index, "contra"] = [de_sal.get(k, "") for k in zip(ent.fecha, ent.referencia, ent.q_ent)]
-        mov.loc[sal.index, "contra"] = [de_ent.get(k, "") for k in zip(sal.fecha, sal.referencia, sal.q_sal)]
+        de_sal, de_ent = {}, {}
+        for f, r, q, p in zip(sal.fecha, sal.referencia, sal.q_sal, sal.pdv):
+            de_sal.setdefault((f, r, q), set()).add(p)
+        for f, r, q, p in zip(ent.fecha, ent.referencia, ent.q_ent, ent.pdv):
+            de_ent.setdefault((f, r, q), set()).add(p)
+
+        def otro_lado(lados, k, propio):
+            pdvs = lados.get(k, set())
+            otros = sorted(x for x in pdvs if x != propio)
+            return otros[0] if otros else (propio if propio in pdvs else "")
+        mov.loc[ent.index, "contra"] = [otro_lado(de_sal, k, p) for k, p in
+                                        zip(zip(ent.fecha, ent.referencia, ent.q_ent), ent.pdv)]
+        mov.loc[sal.index, "contra"] = [otro_lado(de_ent, k, p) for k, p in
+                                        zip(zip(sal.fecha, sal.referencia, sal.q_sal), sal.pdv)]
+    mov["interno"] = mov.tipo.isin(("CTE", "CTD")) & (mov.contra == mov.pdv)
     return mov
 
 
@@ -422,7 +437,8 @@ def bloque_traslados(mov, p, c, costo_cc):
     Compras ajustadas = compras netas + traslados recibidos - traslados enviados."""
     if mov is None:
         return None
-    tr = mov[mov.tipo.isin(L.TIPOS_TRASLADO)]
+    # los traslados entre bodegas del mismo PDV no son traslados entre PDV: se excluyen de recibidos y enviados
+    tr = mov[mov.tipo.isin(L.TIPOS_TRASLADO) & ~mov.interno]
     propio = tr if p is None else tr[tr.pdv == p]
     rec, env = propio.costo_ent.sum(), propio.costo_sal.sum()
     neto = c.valor.sum() if c is not None else 0.0

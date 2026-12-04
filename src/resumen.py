@@ -195,6 +195,8 @@ def armar(modo, resultado, paso):
                                                " (no impiden publicar)")))
         for a in avisos:
             lineas.append(("aviso", "- " + a["texto"]))
+            if a.get("accion"):
+                lineas.append(("aviso_sub", "Qué hacer: " + a["accion"]))
     elif not rev and not problemas:
         lineas.append(("texto", "(No se corrió la revisión de archivos.)"))
     return color, titulo, lineas
@@ -221,16 +223,16 @@ def dibujar(color, titulo, lineas, con_color):
             salida.append("")
             salida.append(c("t_amarillo" if estilo == "titulo2a" else "t_" + color, "  " + texto))
             continue
-        sangria = "     " if estilo in ("sub", "aviso_c") else "  "
+        sangria = "     " if estilo == "sub" else "  "
         if estilo in ("num", "nota"):
             salida.append("")
-        partes = _envolver(texto, sangria)
+        partes = _envolver(texto, "    " if estilo in ("aviso", "aviso_sub") else sangria)
         for i, p in enumerate(partes):
-            pre = sangria if i == 0 or estilo != "aviso" else "    "
+            pre = "    " if estilo == "aviso_sub" or (estilo == "aviso" and i > 0) else sangria
             t = pre + p
             if estilo == "num":
                 t = c("t_" + color, t)
-            elif estilo == "aviso":
+            elif estilo in ("aviso", "aviso_sub"):
                 t = c("t_amarillo", t)
             elif estilo == "ok":
                 t = c("t_verde", t)
