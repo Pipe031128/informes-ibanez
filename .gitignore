@@ -15,3 +15,5 @@ revision/
 historico/
 # Cifras de la empresa usadas en las pruebas
 tests/esperados_local.json
+# Resumen de la ultima corrida de los .bat (local)
+ultimo_resultado.txt

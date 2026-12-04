@@ -127,8 +127,32 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
   clase ABC (filtro A/B/C y buscador); por tamaño, solo se incluye en los últimos 3 meses
   (`MESES_DETALLE_ABC` en `generar.py`) y la tabla dibuja máximo 400 filas a la vez.
 
+## Revisión de archivos (paso [0]) y resumen final
+Los dos .bat corren primero `src/revisar_datos.py` (antes de calcular). Si hay algún **ERROR** no se
+genera ni se publica nada.
+- **ERROR**: nombre de archivo o carpeta fuera de la convención (`Ventas_MM.txt`, `Compras_MM.txt`,
+  `Inventario_MM.txt`, `Traslado_Inventario_MM.txt`, `Nomina_PPP_MM.xlsx` con PPP de un PDV real,
+  `Temporales_MM.xls(x)`, carpetas `AAAA/MM_Mes` con el nombre del mes correcto, MM del archivo = MM de la
+  carpeta; se sugiere el nombre correcto cuando se puede, ej. `Nomina_01_08` -> `Nomina_001_08`; se
+  ignoran `~$*`, `desktop.ini`); archivo con la **mayoría** de filas de otro mes (ventas, compras,
+  movimientos, temporales: "parece ser de junio, no de julio"); archivo **idéntico** (md5) a otro de otro
+  mes (se culpa al que tiene fechas de otro mes; sin fechas, al de mes posterior); nómina con un mismo
+  Tercero en dos PDV el mismo mes, o un PDV con más del doble (`VECES_NOMINA`) de empleados o devengado
+  que su promedio de los otros meses (la prima de junio, ~1,5 veces, no alcanza); archivo que no se puede leer.
+- **AVISO** (se publica igual): archivos faltantes por mes (agrupados por tipo), PDV con ventas incompletas
+  (`calculos.ventas_incompletas`), unas pocas filas de otro mes (se descartan, ver `lectura.solo_mes`).
+- Las fechas se leen de la caché con `columnas=` (`lectura.con_cache`): si el archivo es nuevo, la
+  revisión lo convierte y el cálculo ya lo encuentra listo. Las funciones `revisar_*` son puras (se
+  prueban con datos sintéticos en la sección 9 de `tests/probar.py`).
+- Cada paso deja su estado en `cache/estado/` (`revision.json`, `generar.json` con la etapa y la excepción,
+  `pruebas.json` con las fallas y su sección). Al final, `src/resumen.py` muestra un recuadro con colores
+  ANSI (activa el modo VT de la consola de Windows): **ROJO** "NO SE PUBLICÓ" con lista numerada (archivo,
+  problema, qué hacer; las pruebas fallidas se explican por sección en palabras simples), **AMARILLO** los
+  avisos, **VERDE** "PUBLICADO CORRECTAMENTE" con los meses y el link. El mismo texto (sin colores) queda
+  en `ultimo_resultado.txt` (ignorado por git). Los mensajes no llevan nombres ni cédulas.
+
 ## Privacidad y publicación
-- `Datos/`, `cache/`, `historico/`, `revision/` y `tests/esperados_local.json` **nunca** se
+- `Datos/`, `cache/`, `historico/`, `revision/`, `tests/esperados_local.json` y `ultimo_resultado.txt` **nunca** se
   suben (están en `.gitignore`). El repositorio de GitHub es público: no escribir cifras de la
   empresa en el código, en CLAUDE.md ni en mensajes de commit.
 - Informes publicados **cifrados con clave** (esquema tipo StatiCrypt implementado en
@@ -159,9 +183,12 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
 
 ## Flujo y estructura
 ```
-generar_y_publicar.bat  pide la clave -> src/generar.py --cifrar -> tests/probar.py -> git add docs,
-                        commit y push (si no hay remoto, avisa y no publica)
-revisar_local.bat       genera revision/ sin cifrar y lo abre en el navegador (solo este equipo)
+generar_y_publicar.bat  [0] src/revisar_datos.py -> pide la clave -> src/generar.py --cifrar ->
+                        tests/probar.py -> git add docs, commit y push (si no hay remoto, no publica)
+                        -> src/resumen.py (recuadro final + ultimo_resultado.txt)
+revisar_local.bat       [0] revisión -> genera revision/ sin cifrar y lo abre (solo este equipo) -> resumen
+src/revisar_datos.py    revisión de los archivos de Datos/ antes de calcular (errores y avisos)
+src/resumen.py          resumen final en colores y ultimo_resultado.txt
 src/lectura.py          lectura + limpieza + caché de los orígenes
 src/calculos.py         indicadores de un mes -> historico/AAAA-MM.json (empresa + 8 PDV)
 src/generar.py          arma los 9 HTML (revision/) y los cifrados (docs/)
@@ -169,7 +196,8 @@ src/cifrar.py           cifrado y página de clave
 src/plantilla/          informe.css + informe.js (un solo JS para el general y los PDV)
 tests/probar.py         totales recalculados en forma independiente (ventas, compras, inventario,
                         nómina, traslados, ajustes, temporales), cuadres, privacidad, cifrado,
-                        reglas técnicas, festivos y render en Chrome/Edge headless
+                        reglas técnicas, festivos, render en Chrome/Edge headless y
+                        revisión de archivos / resumen con casos sintéticos
 scripts/revision_mes.py revisión de calidad de un mes: python scripts/revision_mes.py 2026 04
 docs/                   lo que publica GitHub Pages (index.html, general.html, pdv-00X.html)
 ```

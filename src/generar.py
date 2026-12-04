@@ -17,12 +17,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calculos as C  # noqa: E402
 import cifrar  # noqa: E402
 import lectura as L  # noqa: E402
+from resumen import guardar_estado  # noqa: E402
 
 PLANTILLA = L.RAIZ / "src" / "plantilla"
 REVISION = L.RAIZ / "revision"
 DOCS = L.RAIZ / "docs"
 # la tabla de productos ABC es grande (miles de filas por PDV): solo va en los últimos N meses
 MESES_DETALLE_ABC = 3
+# etapa en curso: si algo falla, el resumen final dice dónde (src/resumen.py)
+ETAPA = {"texto": ""}
 
 
 # ------------------------------------------------------------- datos por informe
@@ -111,6 +114,7 @@ def calcular_todo():
     for am in meses_datos:
         a, m = am.split("-")
         print("Calculando " + am + "…")
+        ETAPA["texto"] = "calculando " + am
         r = C.calcular_mes(a, m)
         C.guardar_mes(r)
         k = r["empresa"]["kpi"]
@@ -153,8 +157,11 @@ def main():
     meses = calcular_todo()
     if not meses:
         print("No hay meses con datos de ventas.")
+        guardar_estado("generar", {"mensaje": "No hay ningún mes con archivo de ventas en Datos\\Ventas.",
+                                   "accion": "Copie Ventas_MM.txt en Datos\\Ventas\\<AAAA>\\<MM_Mes>\\ y vuelva a correr."})
         return 1
     print("Meses en los informes: " + ", ".join(sorted(meses)))
+    ETAPA["texto"] = "armando los informes"
     lista = informes(meses)
 
     REVISION.mkdir(exist_ok=True)
@@ -164,7 +171,9 @@ def main():
     print("HTML sin cifrar (solo para revisar en este equipo): " + str(REVISION))
 
     if args.cifrar:
+        ETAPA["texto"] = "pidiendo la clave"
         clave = pedir_clave()
+        ETAPA["texto"] = "cifrando los informes"
         sal = os.urandom(16)
         llave = cifrar.derivar_llave(clave, sal)
         DOCS.mkdir(exist_ok=True)
@@ -178,10 +187,26 @@ def main():
         paq = json.loads(re.search(r'id="cifrado">(.*?)</script>', pagina, re.S).group(1))
         if cifrar.descifrar(paq, clave) != lista[0][2]:
             print("ERROR: la verificación del cifrado falló.")
+            guardar_estado("generar", {"mensaje": "El informe cifrado no se pudo descifrar igual al original.",
+                                       "accion": "Vuelva a correr el .bat. Si se repite, es un problema del programa."})
             return 1
         print("HTML cifrados para publicar: " + str(DOCS))
     return 0
 
 
+def principal():
+    try:
+        return main()
+    except BaseException as e:  # noqa: BLE001 - se guarda para el resumen final y se muestra el detalle
+        if isinstance(e, SystemExit):
+            raise
+        guardar_estado("generar", {"etapa": ETAPA["texto"], "error": [type(e).__name__, str(e)[:300]]})
+        if isinstance(e, KeyboardInterrupt):
+            print("")
+            print("Cancelado.")
+            return 1
+        raise
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(principal())

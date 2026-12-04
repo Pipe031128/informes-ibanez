@@ -31,10 +31,19 @@ sys.path.insert(0, str(RAIZ / "src"))
 
 FALLAS = []
 OK = []
+DETALLE_FALLAS = []  # [{"seccion", "nombre", "detalle"}] para el resumen final (cache/estado/pruebas.json)
+SECCION = {"actual": "1-3"}
+
+
+def seccion(clave, titulo):
+    SECCION["actual"] = clave
+    print("\n" + clave + ". " + titulo)
 
 
 def prueba(nombre, condicion, detalle=""):
     (OK if condicion else FALLAS).append(nombre + ("" if condicion else " -> " + detalle))
+    if not condicion:
+        DETALLE_FALLAS.append({"seccion": SECCION["actual"], "nombre": nombre, "detalle": str(detalle)[:200]})
     print(("  OK   " if condicion else "  FALLA ") + nombre + ("" if condicion or not detalle else "  [" + detalle + "]"))
 
 
@@ -175,10 +184,11 @@ def main():
     prueba("Hay meses calculados en historico/", bool(hist))
     todos_nombres = set()
 
-    print("\n1-3. Totales y cuadres")
+    seccion("1-3", "Totales y cuadres")
     for mes, r in sorted(hist.items()):
+        SECCION["actual"] = "1-3"
         a, m = mes.split("-")
-        dirs = [d for d in glob.glob(str(RAIZ / "Datos" / "Ventas" / a / (m + "_*")))]
+        dirs =[d for d in glob.glob(str(RAIZ / "Datos" / "Ventas" / a / (m + "_*")))]
         if not dirs:
             print("  (" + mes + ": sin datos originales, no se recalcula)")
             continue
@@ -299,6 +309,7 @@ def main():
         esp = json.loads(ruta_esp.read_text(encoding="utf-8")).get(mes) if ruta_esp.exists() else None
         if esp:
             print("\n  Contra los totales verificados a mano (tests/esperados_local.json):")
+            SECCION["actual"] = "2"
             for c, v in esp["empresa"].items():
                 prueba(mes + " verificado: " + c, cerca(e[c], v, 0.05 if c == "margen" else 2), str(e[c]))
             prueba(mes + " verificado: venta de mercancía de los 8 PDV",
@@ -318,7 +329,7 @@ def main():
             for p, v in esp.get("temporales_pdv", {}).items():
                 prueba(mes + " verificado: temporales del " + p, cerca(r["pdv"][p]["kpi"]["tem_valor"], v, 1))
 
-    print("\n4. Privacidad")
+    seccion("4", "Privacidad")
     salidas = [Path(x) for x in glob.glob(str(RAIZ / "revision" / "*.html"))] + \
               [Path(x) for x in glob.glob(str(RAIZ / "historico" / "*.json"))]
     candidatos = {n for n in todos_nombres if len(n) >= 6}
@@ -332,7 +343,7 @@ def main():
     prueba("Sin nombres, Tercero, Nit ni cédulas (nómina y temporales) en revision/ e historico/ (" + str(len(candidatos)) + " valores revisados)",
            not encontrados and bool(candidatos), ", ".join(encontrados))
 
-    print("\n5. Cifrado")
+    seccion("5", "Cifrado")
     docs = sorted(glob.glob(str(RAIZ / "docs" / "*.html")))
     cifrados = [d for d in docs if not d.endswith("index.html")]
     prueba("docs/ tiene los 9 informes", len(cifrados) == 9, str(len(cifrados)))
@@ -353,7 +364,7 @@ def main():
     else:
         print("  (sin IBANEZ_CLAVE_PRUEBA: no se prueba el descifrado)")
 
-    print("\n6. Reglas técnicas")
+    seccion("6", "Reglas técnicas")
     con_f = []
     for ruta in glob.glob(str(RAIZ / "src" / "*.py")) + glob.glob(str(RAIZ / "tests" / "*.py")):
         if ruta.endswith("probar.py"):
@@ -380,7 +391,7 @@ def main():
     css = (RAIZ / "src" / "plantilla" / "informe.css").read_text(encoding="utf-8")
     prueba("CSS del informe anula el body flex de la página de clave", re.search(r"\nbody \{[^}]*display: block", css) is not None)
 
-    print("\n6b. Validación de ventas incompletas")
+    seccion("6b", "Validación de ventas incompletas")
     import calculos as C3
 
     def dias_nov(vs):
@@ -396,7 +407,7 @@ def main():
             malos.append(str(esp))
     prueba("Casos de prueba (festivos y un solo día sin venta no cuentan)", not malos, ", ".join(malos))
 
-    print("\n7. Festivos")
+    seccion("7", "Festivos")
     import calculos as C2
     f26 = [str(d) for d in C2.festivos_colombia(2026)]
     esperado = ["2026-01-01", "2026-01-12", "2026-03-23", "2026-04-02", "2026-04-03", "2026-05-01", "2026-05-18",
@@ -404,7 +415,7 @@ def main():
                 "2026-11-02", "2026-11-16", "2026-12-08", "2026-12-25"]
     prueba("Festivos de Colombia 2026 (18)", f26 == esperado, str(f26))
 
-    print("\n8. Render en el navegador")
+    seccion("8", "Render en el navegador")
     nav = None
     for c in [r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
               r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]:
@@ -425,11 +436,166 @@ def main():
             prueba("Render " + os.path.basename(ruta), 'data-listo="1"' in dom and err is not None and not err.group(1).strip(),
                    (err.group(1)[:200] if err else "sin DOM"))
 
+    seccion("9", "Revisión de archivos y resumen final")
+    probar_revision()
+
     print("\nResultado: " + str(len(OK)) + " pruebas OK, " + str(len(FALLAS)) + " fallas")
     for f in FALLAS:
         print("  - " + f)
     return 1 if FALLAS else 0
 
 
+def probar_revision():
+    """Casos sintéticos (carpeta temporal, sin tocar Datos/ ni la caché) de src/revisar_datos.py y src/resumen.py."""
+    import tempfile
+    from collections import Counter
+    import revisar_datos as R
+    import resumen as RS
+
+    # nombres de archivos y carpetas
+    with tempfile.TemporaryDirectory() as tmp:
+        datos = Path(tmp) / "Datos"
+        (datos / "Lista Items").mkdir(parents=True)
+        (datos / "Lista Items" / "Lista Items.txt").write_text("x", encoding="latin-1")
+        jul = datos / "Nomina" / "2026" / "07_Julio"
+        jul.mkdir(parents=True)
+        for n in ("Nomina_001_07.xlsx", "Nomina_01_07.xlsx", "Nomina_009_07.xlsx", "Nomina_002_06.xlsx", "~$Nomina_001_07.xlsx"):
+            (jul / n).write_text("x")
+        ven = datos / "Ventas" / "2026" / "07_Julio"
+        ven.mkdir(parents=True)
+        for n in ("Ventas_07.txt", "Ventas_07 - copia.txt"):
+            (ven / n).write_text("x")
+        (datos / "Ventas" / "2026" / "7_Julio").mkdir()
+        (datos / "Ventas" / "2026" / "7_Julio" / "Ventas_07.txt").write_text("x")
+        (datos / "Compras" / "2026" / "08_Julio").mkdir(parents=True)
+        (datos / "Compras" / "2026" / "08_Julio" / "Compras_08.txt").write_text("x")
+        res = R.Resultado()
+        validos = R.revisar_nombres(datos, res, Path(tmp))
+        errs = {e["archivo"]: e for e in res.errores.values()}
+        prueba("Revisión: Nomina_01_07.xlsx es ERROR y se sugiere Nomina_001_07.xlsx",
+               "Nomina_001_07.xlsx" in errs.get("Datos\\Nomina\\2026\\07_Julio\\Nomina_01_07.xlsx", {}).get("accion", ""), str(list(errs)))
+        prueba("Revisión: PDV inexistente (009), mes del nombre distinto a la carpeta y copias son ERROR",
+               all(any(x in k for k in errs) for x in ("Nomina_009_07", "Nomina_002_06", "Ventas_07 - copia")), str(list(errs)))
+        prueba("Revisión: carpetas de mes mal nombradas (7_Julio, 08_Julio) son ERROR",
+               any(k.endswith("7_Julio") and "\\07_" not in k for k in errs) and any(k.endswith("08_Julio") for k in errs), str(list(errs)))
+        prueba("Revisión: los archivos bien nombrados se aceptan y los ~$ de Excel se ignoran",
+               [f.name for f in validos[("Nomina", "2026-07")]] == ["Nomina_001_07.xlsx"]
+               and [f.name for f in validos[("Ventas", "2026-07")]] == ["Ventas_07.txt"]
+               and not any("~$" in k for k in errs), str(dict(validos)))
+
+    # fechas de otro mes, archivos idénticos
+    res = R.Resultado()
+    mov6 = "Datos\\Traslado_Inventario\\2026\\06_Junio\\Traslado_Inventario_06.txt"
+    mov7 = "Datos\\Traslado_Inventario\\2026\\07_Julio\\Traslado_Inventario_07.txt"
+    ven11 = "Datos\\Ventas\\2026\\11_Noviembre\\Ventas_11.txt"
+    malos = R.revisar_fechas({("Traslado_Inventario", "2026-06", mov6): Counter({"2026-06": 1000}),
+                              ("Traslado_Inventario", "2026-07", mov7): Counter({"2026-06": 990, "2026-07": 10}),
+                              ("Ventas", "2026-11", ven11): Counter({"2026-11": 900, "2026-12": 50})}, res)
+    prueba("Revisión: archivo con la mayoría de filas de otro mes es ERROR (\"parece ser de junio\")",
+           malos == {mov7} and "parece ser de junio 2026, no de julio 2026" in res.errores[mov7]["problema"].lower()
+           and "JULIO" in res.errores[mov7]["accion"], str(res.errores))
+    prueba("Revisión: unas pocas filas del mes siguiente son AVISO, no error",
+           ven11 not in res.errores and any("se descartan" in a["texto"] for a in res.avisos), str(res.avisos))
+    R.revisar_identicos({mov6: "abc", mov7: "abc", ven11: "xyz"},
+                        {mov6: ("Traslado_Inventario", "2026-06"), mov7: ("Traslado_Inventario", "2026-07"),
+                         ven11: ("Ventas", "2026-11")}, res, malos)
+    prueba("Revisión: archivo idéntico al de otro mes es ERROR y se culpa al que tiene fechas de otro mes",
+           mov6 not in res.errores and "idéntico" in res.errores[mov7]["problema"] and len(res.errores) == 1, str(list(res.errores)))
+    res = R.Resultado()
+    inv = ["Datos\\Inventario\\2026\\0" + m + "_X\\Inventario_0" + m + ".txt" for m in ("4", "5")]
+    R.revisar_identicos({inv[0]: "h", inv[1]: "h"}, {inv[0]: ("Inventario", "2026-04"), inv[1]: ("Inventario", "2026-05")}, res)
+    prueba("Revisión: sin fechas (inventario), se culpa a la copia del mes posterior", list(res.errores) == [inv[1]], str(list(res.errores)))
+
+    # nómina
+    def nom(pdv, mes, n, dev, desde=0):
+        return {"archivo": "Datos\\Nomina\\2026\\" + mes + "\\Nomina_" + pdv + "_" + mes[:2] + ".xlsx",
+                "terceros": {pdv + "-" + str(i) for i in range(desde, desde + n)}, "devengo": dev}
+    stats = {"2026-0" + str(m): {"001": nom("001", "0" + str(m) + "_M", 30, 100), "002": nom("002", "0" + str(m) + "_M", 12, 40)}
+             for m in (4, 5, 6, 7)}
+    stats["2026-08"] = {"001": nom("001", "08_Agosto", 30, 100), "002": nom("002", "08_Agosto", 12, 40)}
+    stats["2026-08"]["001"]["terceros"] |= stats["2026-08"]["002"]["terceros"] | {"x" + str(i) for i in range(50)}
+    stats["2026-08"]["001"]["devengo"] = 300
+    res = R.Resultado()
+    R.revisar_nomina(stats, res)
+    e = list(res.errores.values())
+    prueba("Revisión: nómina de un PDV con más del doble de empleados es ERROR (y explica los repetidos)",
+           len(e) == 1 and e[0]["archivo"].endswith("Nomina_001_08.xlsx") and "92 empleados" in e[0]["problema"]
+           and "~30" in e[0]["problema"] and "12 de sus empleados" in e[0]["problema"], str(e))
+    stats["2026-08"]["001"] = nom("001", "08_Agosto", 30, 100)
+    stats["2026-08"]["001"]["terceros"].add("002-3")
+    res = R.Resultado()
+    R.revisar_nomina(stats, res)
+    e = list(res.errores.values())
+    prueba("Revisión: un empleado en la nómina de dos PDV el mismo mes es ERROR",
+           len(e) == 1 and "1 empleado aparece" in e[0]["problema"], str(e))
+    stats["2026-06"]["001"]["devengo"] = 150  # prima de junio: ~1,45 veces, no es error
+    stats["2026-08"]["001"]["terceros"].discard("002-3")
+    res = R.Resultado()
+    R.revisar_nomina(stats, res)
+    prueba("Revisión: nómina normal y prima de junio (~1,5 veces) no son error", not res.errores, str(res.errores))
+
+    # faltantes: aviso, no error
+    res = R.Resultado()
+    v = {("Ventas", "2026-08"): [Path("Ventas_08.txt")],
+         ("Nomina", "2026-08"): [Path("Nomina_00" + str(i) + "_08.xlsx") for i in range(1, 8)]}
+    R.revisar_faltantes(v, res)
+    textos = " | ".join(a["texto"] for a in res.avisos)
+    prueba("Revisión: archivos faltantes son AVISO (temporales, inventario, compras, movimientos, nómina de un PDV)",
+           not res.errores and all(x in textos for x in ("Temporales pendientes", "Inventario pendiente", "Compras pendientes",
+                                                        "Movimientos de inventario pendientes", "pendiente para 008")), textos)
+
+    # resumen final: rojo con lista numerada, verde con link, amarillo con avisos; el .txt sin códigos de color
+    guardado = {}
+    for n in ("revision", "generar", "pruebas"):
+        guardado[n] = RS.leer_estado(n)
+    try:
+        RS.guardar_estado("revision", {"errores": [{"archivo": mov7, "problema": "Parece ser de junio.", "accion": "Descargue de nuevo."}],
+                                       "avisos": [{"texto": "Temporales pendientes de: mayo 2026.", "accion": ""}], "meses": []})
+        color, titulo, lineas = RS.armar("publicar", "error", "revision")
+        plano = RS.dibujar(color, titulo, lineas, False)
+        prueba("Resumen: error de datos -> ROJO, \"NO SE PUBLICÓ\", lista numerada con archivo, problema y qué hacer, y avisos",
+               color == "rojo" and "N O   S E   P U B L I C Ó" in plano and "1. " + mov7 in plano and "Qué hacer: Descargue" in plano
+               and "Temporales pendientes" in plano and "\x1b" not in plano, plano[:300])
+        prueba("Resumen: en consola lleva colores ANSI", "\x1b[97;41;1m" in RS.dibujar(color, titulo, lineas, True))
+        RS.guardar_estado("revision", {"errores": [], "avisos": [], "meses": []})
+        color, titulo, lineas = RS.armar("publicar", "ok", "")
+        plano = RS.dibujar(color, titulo, lineas, False)
+        prueba("Resumen: todo bien -> VERDE, \"PUBLICADO CORRECTAMENTE\" con el link", color == "verde"
+               and "PUBLICADO CORRECTAMENTE" in titulo and RS.LINK in plano, plano[:300])
+        RS.guardar_estado("pruebas", {"fallas": [{"seccion": "8", "nombre": "Render general.html", "detalle": ""}]})
+        color, titulo, lineas = RS.armar("publicar", "error", "pruebas")
+        plano = RS.dibujar(color, titulo, lineas, False)
+        prueba("Resumen: prueba técnica fallida explicada en palabras simples", "Render en el navegador" in plano
+               and "página en blanco" in plano, plano[:300])
+    finally:
+        for n, x in guardado.items():
+            if x is None:
+                (RS.ESTADO / (n + ".json")).unlink(missing_ok=True)
+            else:
+                RS.guardar_estado(n, x)
+
+    bats = {b.name: b.read_text(encoding="latin-1") for b in RAIZ.glob("*.bat")}
+    prueba("Los .bat revisan los archivos antes de generar y terminan con el resumen final",
+           all(t.find("revisar_datos.py") != -1 and t.find("revisar_datos.py") < t.find("generar.py")
+               and t.rfind("resumen.py") < t.rfind("pause") for t in bats.values()) and len(bats) == 2, str(list(bats)))
+    prueba("Los .bat tienen fin de línea CRLF y son ASCII",
+           all(b"\r\n" in b.read_bytes() and b"\n" not in b.read_bytes().replace(b"\r\n", b"") and b.read_bytes().isascii()
+               for b in RAIZ.glob("*.bat")))
+    ign = subprocess.run(["git", "check-ignore", "ultimo_resultado.txt"], cwd=RAIZ, capture_output=True, text=True)
+    prueba("git ignora ultimo_resultado.txt", ign.stdout.strip() == "ultimo_resultado.txt", ign.stdout)
+
+
+def principal():
+    try:
+        codigo = main()
+    except BaseException as e:  # noqa: BLE001 - el resumen final explica también una falla interna
+        import resumen
+        resumen.guardar_estado("pruebas", {"fallas": DETALLE_FALLAS, "error": [type(e).__name__, str(e)[:300]]})
+        raise
+    import resumen
+    resumen.guardar_estado("pruebas", {"fallas": DETALLE_FALLAS, "ok": len(OK)})
+    return codigo
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(principal())

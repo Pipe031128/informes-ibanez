@@ -90,13 +90,15 @@ def _firma(rutas):
     return [[str(r.name), r.stat().st_size, int(r.stat().st_mtime)] for r in rutas] + [VERSION_CACHE]
 
 
-def con_cache(tipo, anio, mes, rutas, convertir):
+def con_cache(tipo, anio, mes, rutas, convertir, columnas=None):
+    """columnas: si se da, solo se leen esas columnas de la caché (la revisión de archivos solo
+    necesita fechas, PDV y valores); si hay que convertir, se convierte y guarda todo igual."""
     destino = CACHE / tipo / (anio + "-" + mes + ".csv")
     meta = destino.with_suffix(".json")
     firma = _firma(rutas)
     if destino.exists() and meta.exists():
         if json.loads(meta.read_text(encoding="utf-8")) == firma:
-            df = pd.read_csv(destino, dtype=str, keep_default_na=False, encoding="utf-8")
+            df = pd.read_csv(destino, dtype=str, keep_default_na=False, encoding="utf-8", usecols=columnas)
             for c in NUMERICAS:
                 if c in df.columns:
                     df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
@@ -105,7 +107,7 @@ def con_cache(tipo, anio, mes, rutas, convertir):
     destino.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(destino, index=False, encoding="utf-8")
     meta.write_text(json.dumps(firma), encoding="utf-8")
-    return df
+    return df[columnas] if columnas else df
 
 
 # ------------------------------------------------------------------- maestro
@@ -151,10 +153,11 @@ def _conv_ventas(ruta):
     return out
 
 
-def leer_ventas(anio, mes, carpeta):
+def leer_ventas(anio, mes, carpeta, columnas=None):
     rutas = sorted(carpeta.glob("*.txt"))
     return con_cache("ventas", anio, mes, rutas,
-                     lambda: pd.concat([_conv_ventas(r) for r in rutas], ignore_index=True))
+                     lambda: pd.concat([_conv_ventas(r) for r in rutas], ignore_index=True),
+                     columnas)
 
 
 # ------------------------------------------------------------------- compras
@@ -178,10 +181,11 @@ def _conv_compras(ruta):
     return out
 
 
-def leer_compras(anio, mes, carpeta):
+def leer_compras(anio, mes, carpeta, columnas=None):
     rutas = sorted(carpeta.glob("*.txt"))
     return con_cache("compras", anio, mes, rutas,
-                     lambda: pd.concat([_conv_compras(r) for r in rutas], ignore_index=True))
+                     lambda: pd.concat([_conv_compras(r) for r in rutas], ignore_index=True),
+                     columnas)
 
 
 # ---------------------------------------------------------------- inventario
@@ -201,10 +205,11 @@ def _conv_inventario(ruta):
                        as_index=False)[["existencia", "valor"]].sum()
 
 
-def leer_inventario(anio, mes, carpeta):
+def leer_inventario(anio, mes, carpeta, columnas=None):
     rutas = sorted(carpeta.glob("*.txt"))
     return con_cache("inventario", anio, mes, rutas,
-                     lambda: pd.concat([_conv_inventario(r) for r in rutas], ignore_index=True))
+                     lambda: pd.concat([_conv_inventario(r) for r in rutas], ignore_index=True),
+                     columnas)
 
 
 # ------------------------------------------------------ movimientos de inventario
@@ -241,10 +246,11 @@ def _conv_movimientos(ruta):
     })
 
 
-def leer_movimientos(anio, mes, carpeta):
+def leer_movimientos(anio, mes, carpeta, columnas=None):
     rutas = sorted(carpeta.glob("*.txt"))
     return con_cache("movimientos", anio, mes, rutas,
-                     lambda: pd.concat([_conv_movimientos(r) for r in rutas], ignore_index=True))
+                     lambda: pd.concat([_conv_movimientos(r) for r in rutas], ignore_index=True),
+                     columnas)
 
 
 # ---------------------------------------------------------------- temporales
@@ -289,10 +295,10 @@ def _conv_temporales(rutas):
     return pd.DataFrame(filas, columns=["pdv", "fecha", "documento", "cedula", "detalle", "debito", "credito"])
 
 
-def leer_temporales(anio, mes, carpeta):
+def leer_temporales(anio, mes, carpeta, columnas=None):
     """Pagos a temporales (con cédulas): solo para cálculos locales, nunca se publica."""
     rutas = sorted(list(carpeta.glob("*.xls")) + list(carpeta.glob("*.xlsx")))
-    return con_cache("temporales", anio, mes, rutas, lambda: _conv_temporales(rutas))
+    return con_cache("temporales", anio, mes, rutas, lambda: _conv_temporales(rutas), columnas)
 
 
 # -------------------------------------------------------------------- nómina
@@ -325,7 +331,7 @@ def _conv_nomina(rutas):
     return pd.concat(partes, ignore_index=True)
 
 
-def leer_nomina(anio, mes, carpeta):
+def leer_nomina(anio, mes, carpeta, columnas=None):
     """Nómina cruda (con nombres): solo para cálculos locales, nunca se publica."""
     rutas = sorted(carpeta.glob("Nomina_*.xlsx"))
-    return con_cache("nomina", anio, mes, rutas, lambda: _conv_nomina(rutas))
+    return con_cache("nomina", anio, mes, rutas, lambda: _conv_nomina(rutas), columnas)
