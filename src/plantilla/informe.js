@@ -84,6 +84,21 @@
     return esNum(x.cp_total) && (!esNum(x.tem_valor) || !esNum(x.nom_devengo));
   }
   function marcaCp(x) { return cpParcial(x) ? (temPend(x) ? "parcial (sin temporales)" : "parcial (sin nómina)") : null; }
+  // ventas incompletas (un PDV sin registros al final del mes o con días seguidos sin venta):
+  // la venta y lo que depende de ella es parcial y no se compara con el mes anterior
+  function ventaParc(x) { return !!(x && x.venta_parcial === true); }
+  function marcaV(x) { return ventaParc(x) ? "parcial (ventas incompletas)" : null; }
+  function unirMarcas(a, b) { return a && b ? a + " · " + b : (a || b); }
+  // tarjetas que dependen de la venta: {marca, parcial, antParcial}
+  function pv(k, ka) { return { marca: marcaV(k), parcial: ventaParc(k), antParcial: ventaParc(ka) }; }
+  // tarjetas de costo de personal que además dependen de la venta (% de la venta, venta por persona)
+  function pcv(k, ka) {
+    return { marca: unirMarcas(marcaCp(k), marcaV(k)), parcial: cpParcial(k) || ventaParc(k), antParcial: cpParcial(ka) || ventaParc(ka) };
+  }
+  function avisoVentas(texto, detalle) {
+    return el("div", { "class": "aviso alerta", role: "alert" }, [el("b", { text: texto + ". " }),
+      document.createTextNode(detalle || "La venta y los indicadores que dependen de ella (utilidad, días de inventario, compras ajustadas / costo de ventas, costo de personal / venta y venta por persona) son parciales y no se comparan con el mes anterior. Revise el export de ventas de SIESA de este mes y vuelva a generar los informes.")]);
+  }
   function txtTem(x) { return temPend(x) ? "temporales pendiente" : "temporales " + millones(x.tem_valor); }
   function variacion(a, b) { return esNum(a) && esNum(b) && b !== 0 ? 100 * (a - b) / Math.abs(b) : null; }
 
@@ -260,30 +275,41 @@
     }));
   }
   // barras verticales: puntos [{x: etiqueta, v, c: color, tip}]
+  // barras verticales: se dibujan al ancho real del recuadro (y se redibujan si cambia); en pantallas
+  // angostas las barras conservan un ancho mínimo y la gráfica se desplaza horizontalmente.
   function barrasV(puntos, opc) {
     opc = opc || {};
-    var H = opc.h || 220, izq = 56, abajo = 34, arriba = 10, paso = opc.paso || 26;
-    var W = Math.max(izq + puntos.length * paso + 10, 300);
+    var H = opc.h || 220, izq = 56, der = 10, abajo = 34, arriba = 10, pasoMin = opc.paso || 26;
     var max = escala(Math.max.apply(null, puntos.map(function (p) { return Math.max(0, p.v || 0); }).concat([1])));
-    var svg = s("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": opc.titulo || "gráfica" });
-    var alto = H - abajo - arriba;
-    for (var i = 0; i <= 4; i++) {
-      var y = arriba + alto - alto * i / 4;
-      svg.appendChild(s("line", { x1: izq, x2: W - 5, y1: y, y2: y, "class": "rej" }));
-      svg.appendChild(texto(izq - 6, y + 4, etiquetaCorta(max * i / 4), { "text-anchor": "end" }));
+    var g = el("div", { "class": "graf" }), dibujado = -1;
+    function dibujar(disp) {
+      var paso = Math.max(pasoMin, Math.min(80, ((disp || 0) - izq - der) / Math.max(puntos.length, 1)));
+      var W = Math.max(Math.round(izq + puntos.length * paso + der), 300);
+      var svg = s("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, "class": "ajusta", role: "img", "aria-label": opc.titulo || "gráfica" });
+      var alto = H - abajo - arriba, ancho = Math.min(paso - 6, 48);
+      for (var i = 0; i <= 4; i++) {
+        var y = arriba + alto - alto * i / 4;
+        svg.appendChild(s("line", { x1: izq, x2: W - 5, y1: y, y2: y, "class": "rej" }));
+        svg.appendChild(texto(izq - 6, y + 4, etiquetaCorta(max * i / 4), { "text-anchor": "end" }));
+      }
+      puntos.forEach(function (p, i) {
+        var h = Math.max(0, (p.v || 0) / max * alto), x = izq + i * paso + (paso - ancho) / 2;
+        svg.appendChild(s("rect", { x: x, y: arriba + alto - h, width: ancho, height: h, rx: 3, fill: p.c || "var(--s1)", "data-tip": p.tip || "" }));
+        svg.appendChild(texto(x + ancho / 2, H - abajo + 14, p.x, { "text-anchor": "middle" }));
+        if (p.x2) { svg.appendChild(texto(x + ancho / 2, H - abajo + 27, p.x2, { "text-anchor": "middle" })); }
+      });
+      svg.appendChild(s("line", { x1: izq, x2: W - 5, y1: arriba + alto, y2: arriba + alto, "class": "eje" }));
+      g.innerHTML = "";
+      g.appendChild(svg);
+      dibujado = disp;
     }
-    puntos.forEach(function (p, i) {
-      var h = Math.max(0, (p.v || 0) / max * alto), x = izq + i * paso + 3, w = paso - 6;
-      var r = s("rect", { x: x, y: arriba + alto - h, width: w, height: h, rx: 3, fill: p.c || "var(--s1)", "data-tip": p.tip || "" });
-      svg.appendChild(r);
-      svg.appendChild(texto(x + w / 2, H - abajo + 14, p.x, { "text-anchor": "middle" }));
-      if (p.x2) { svg.appendChild(texto(x + w / 2, H - abajo + 27, p.x2, { "text-anchor": "middle" })); }
-    });
-    svg.appendChild(s("line", { x1: izq, x2: W - 5, y1: arriba + alto, y2: arriba + alto, "class": "eje" }));
-    var g = el("div", { "class": "graf" });
-    svg.style.width = W + "px";
-    svg.style.maxWidth = "none";
-    g.appendChild(svg);
+    dibujar(0);
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        var disp = Math.floor(g.clientWidth);
+        if (disp > 0 && Math.abs(disp - dibujado) >= 2) { dibujar(disp); }
+      }).observe(g);
+    }
     return g;
   }
   // barras horizontales: filas [{t, v, c, tip, etq}]
@@ -395,15 +421,17 @@
     cont.appendChild(barrasV(pts, { titulo: "Venta diaria" }));
     // promedio por día de la semana
     var acum = [0, 0, 0, 0, 0, 0, 0], n = [0, 0, 0, 0, 0, 0, 0], fv = 0, fn = 0;
+    var sinReg = 0;
     diario.forEach(function (d) {
+      if (!(d.v > 0)) { sinReg += 1; return; }  // días sin registros (cerrado o ventas incompletas): no bajan el promedio
       if (fest[d.f]) { fv += d.v; fn += 1; return; }
       acum[d.dow] += d.v; n[d.dow] += 1;
     });
     var filas = DIAS.map(function (dn, i) { return { dia: dn, dias: n[i], prom: n[i] ? acum[i] / n[i] : null }; });
     if (fn) { filas.push({ dia: "festivo", dias: fn, prom: fv / fn }); }
     cont.appendChild(el("h3", { text: "Venta promedio por día de la semana" }));
-    cont.appendChild(el("p", { "class": "nota", text: "Los festivos se promedian aparte y no entran en su día de la semana." }));
-    cont.appendChild(tabla([{ k: "dia", t: "Día", f: "t" }, { k: "dias", t: "Días en el mes", f: "n" }, { k: "prom", t: "Venta promedio", f: "$" }], filas, { buscar: false }));
+    cont.appendChild(el("p", { "class": "nota", text: "Los festivos se promedian aparte y no entran en su día de la semana." + (sinReg ? " Solo se promedian los días con venta (" + sinReg + (sinReg === 1 ? " día" : " días") + " sin registros)." : "") }));
+    cont.appendChild(tabla([{ k: "dia", t: "Día", f: "t" }, { k: "dias", t: "Días con venta", f: "n" }, { k: "prom", t: "Venta promedio", f: "$" }], filas, { buscar: false }));
     return cont;
   }
 
@@ -525,20 +553,21 @@
 
     // 1. Resumen
     var s1 = seccion("resumen", "Resumen del mes", "Valores sin IVA. El margen excluye carnicería (0046) y panadería (0045), que no tienen costo real en SIESA.");
+    if (k.ventas_incompletas) { s1.appendChild(avisoVentas(k.ventas_incompletas)); }
     if (!a) { s1.appendChild(avisoMes()); }
     s1.appendChild(kpis([
-      { t: "Venta de mercancía", v: k.venta_merc, ant: ka.venta_merc, extra: "Participación en la empresa: " + pct(100 * k.venta_merc / e.venta_merc) },
+      Object.assign({ t: "Venta de mercancía", v: k.venta_merc, ant: ka.venta_merc, extra: "Participación en la empresa: " + pct(100 * k.venta_merc / e.venta_merc) }, pv(k, ka)),
       { t: "Margen bruto", v: k.margen, f: pct, ant: ka.margen, modo: "pts", extra: "Empresa: " + pct(e.margen) },
-      { t: "Utilidad bruta", v: k.utilidad, ant: ka.utilidad },
-      { t: "Otros ingresos", v: k.otros_ingresos, ant: ka.otros_ingresos },
+      Object.assign({ t: "Utilidad bruta", v: k.utilidad, ant: ka.utilidad }, pv(k, ka)),
+      Object.assign({ t: "Otros ingresos", v: k.otros_ingresos, ant: ka.otros_ingresos }, pv(k, ka)),
       esNum(k.compras_ajustadas)
         ? { t: "Compras ajustadas por traslados", v: k.compras_ajustadas, ant: ka.compras_ajustadas, extra: "Sin ajustar: " + millones(k.compras_netas) }
         : { t: "Compras netas (sin ajustar)", v: k.compras_netas, ant: ka.compras_netas },
       { t: "Inventario al cierre", v: k.inventario, ant: ka.inventario, mejor: "bajo" },
-      { t: "Días de inventario", v: k.dias_inv, f: num, ant: ka.dias_inv, modo: "pts", mejor: "bajo", extra: "Empresa: " + num(e.dias_inv) },
+      Object.assign({ t: "Días de inventario", v: k.dias_inv, f: num, ant: ka.dias_inv, modo: "pts", mejor: "bajo", extra: "Empresa: " + num(e.dias_inv) }, pv(k, ka)),
       { t: "Costo de personal total", v: k.cp_total, ant: ka.cp_total, mejor: "bajo", marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: "Nómina " + millones(k.nom_devengo) + " + " + txtTem(k) },
-      { t: "Costo de personal / venta", v: k.cp_venta, f: pct, ant: ka.cp_venta, modo: "pts", mejor: "bajo", marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: "Solo nómina: " + pct(k.nom_nomina_venta) + " · Empresa: " + pct(e.cp_venta) + (cpParcial(e) ? " (parcial)" : "") },
-      { t: "Venta por persona", v: k.cp_venta_persona, ant: ka.cp_venta_persona, marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: num(k.nom_empleados) + " empleados + " + (temPend(k) ? "temporales pendiente" : num(k.tem_personas) + " temporales") + " · por empleado: " + millones(k.nom_venta_empleado) },
+      Object.assign({ t: "Costo de personal / venta", v: k.cp_venta, f: pct, ant: ka.cp_venta, modo: "pts", mejor: "bajo", extra: "Solo nómina: " + pct(k.nom_nomina_venta) + " · Empresa: " + pct(e.cp_venta) + (cpParcial(e) || ventaParc(e) ? " (parcial)" : "") }, pcv(k, ka)),
+      Object.assign({ t: "Venta por persona", v: k.cp_venta_persona, ant: ka.cp_venta_persona, extra: num(k.nom_empleados) + " empleados + " + (temPend(k) ? "temporales pendiente" : num(k.tem_personas) + " temporales") + " · por empleado: " + millones(k.nom_venta_empleado) }, pcv(k, ka)),
       { t: "Alertas de costo", v: k.alertas_costo, f: num, ant: ka.alertas_costo, mejor: "bajo" },
       { t: "Referencias vendidas", v: k.refs_vendidas, f: num, ant: ka.refs_vendidas }
     ]));
@@ -552,6 +581,7 @@
     // 2. Ventas
     var s2 = seccion("ventas", "Ventas");
     s2.appendChild(el("h3", { text: "Venta diaria" }));
+    if (k.ventas_incompletas) { s2.appendChild(avisoVentas(k.ventas_incompletas, "Revise los días sin barra en la gráfica.")); }
     s2.appendChild(graficaDiaria(d.diario, m.festivos));
     s2.appendChild(el("h3", { text: "Venta por caja (terminal)" }));
     s2.appendChild(tablaCajas(d.cajas, k.venta_total));
@@ -618,8 +648,8 @@
         { t: "Traslados recibidos", v: tr ? tr.recibidos : null, ant: ka.tras_rec },
         { t: "Traslados enviados", v: tr ? tr.enviados : null, ant: ka.tras_env },
         { t: "Compras ajustadas", v: tr ? tr.ajustadas : null, ant: ka.compras_ajustadas, extra: tr ? "" : "Falta el archivo de traslados" },
-        { t: "Compras ajustadas / costo de ventas", v: tr ? tr.ajust_costo : null, f: pct, ant: ka.ajust_costo, modo: "pts",
-          extra: tr ? "Dato informativo, sin ganado en pie, carnicería ni panadería. Empresa: " + pct(e.ajust_costo) : "" },
+        Object.assign({ t: "Compras ajustadas / costo de ventas", v: tr ? tr.ajust_costo : null, f: pct, ant: ka.ajust_costo, modo: "pts",
+          extra: tr ? "Dato informativo, sin ganado en pie, carnicería ni panadería. Empresa: " + pct(e.ajust_costo) : "" }, pv(k, ka)),
         { t: "Compras de ganado en pie (0043)", v: k.compras_ganado, ant: ka.compras_ganado, extra: "Insumo de la carnicería; incluido en las compras" },
         { t: "Proveedores / documentos", v: c.n_proveedores, f: num, extra: num(c.documentos) + " documentos" }
       ]));
@@ -672,7 +702,7 @@
       s5.appendChild(el("p", { "class": "nota", text: "Días de inventario = inventario al cierre / costo de ventas del mes × días del mes (sin carnicería ni panadería). La cobertura de un producto son los días que alcanza su existencia al ritmo de venta del mes." }));
       s5.appendChild(kpis([
         { t: "Valor del inventario", v: iv.valor, ant: ka.inventario, mejor: "bajo" },
-        { t: "Días de inventario", v: iv.dias_inv, f: num, ant: ka.dias_inv, modo: "pts", mejor: "bajo", extra: "Empresa: " + num(e.dias_inv) },
+        Object.assign({ t: "Días de inventario", v: iv.dias_inv, f: num, ant: ka.dias_inv, modo: "pts", mejor: "bajo", extra: "Empresa: " + num(e.dias_inv) }, pv(k, ka)),
         { t: "Referencias con existencia", v: iv.refs, f: num },
         { t: "Sobrestock (> 90 días)", v: iv.sobrestock.valor, extra: num(iv.sobrestock.refs) + " referencias" },
         { t: "Sin venta en el mes", v: iv.sin_venta.valor, extra: num(iv.sin_venta.refs) + " referencias" },
@@ -722,12 +752,13 @@
         ? { t: "Temporales", txt: "Pendiente", ant: ka.tem_valor, parcial: true, extra: "Falta el archivo de temporales del mes" }
         : { t: "Temporales", v: k.tem_valor, ant: ka.tem_valor, mejor: "bajo", antParcial: temPend(ka), extra: tm ? num(tm.personas) + " personas · " + num(tm.pagos) + " pagos" : "" },
       { t: "Costo de personal total", v: k.cp_total, ant: ka.cp_total, mejor: "bajo", marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: num(k.cp_personas) + " personas" + (temPend(k) ? " (sin temporales)" : "") },
-      { t: "Nómina / venta", v: k.nom_nomina_venta, f: pct, ant: ka.nom_nomina_venta, modo: "pts", mejor: "bajo", extra: "Empresa: " + pct(e.nom_nomina_venta) },
-      { t: "Costo de personal / venta", v: k.cp_venta, f: pct, ant: ka.cp_venta, modo: "pts", mejor: "bajo", marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: "Empresa: " + pct(e.cp_venta) + (cpParcial(e) ? " (parcial)" : "") },
-      { t: "Venta por empleado (nómina)", v: k.nom_venta_empleado, ant: ka.nom_venta_empleado },
-      { t: "Venta por persona (nómina + temporales)", v: k.cp_venta_persona, ant: ka.cp_venta_persona, marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka) }
+      Object.assign({ t: "Nómina / venta", v: k.nom_nomina_venta, f: pct, ant: ka.nom_nomina_venta, modo: "pts", mejor: "bajo", extra: "Empresa: " + pct(e.nom_nomina_venta) }, pv(k, ka)),
+      Object.assign({ t: "Costo de personal / venta", v: k.cp_venta, f: pct, ant: ka.cp_venta, modo: "pts", mejor: "bajo", extra: "Empresa: " + pct(e.cp_venta) + (cpParcial(e) || ventaParc(e) ? " (parcial)" : "") }, pcv(k, ka)),
+      Object.assign({ t: "Venta por empleado (nómina)", v: k.nom_venta_empleado, ant: ka.nom_venta_empleado }, pv(k, ka)),
+      Object.assign({ t: "Venta por persona (nómina + temporales)", v: k.cp_venta_persona, ant: ka.cp_venta_persona }, pcv(k, ka))
     ]));
     if (temPend(k)) { s6.insertBefore(avisoTemporales(k), s6.querySelector(".kpis")); }
+    if (k.ventas_incompletas) { s6.insertBefore(avisoVentas(k.ventas_incompletas, "El % de la venta y la venta por persona son parciales."), s6.querySelector(".kpis")); }
     if (!n) { s6.appendChild(el("div", { "class": "aviso", text: "No hay archivo de nómina para este mes." })); } else {
       if (D.pdv === "001") { s6.appendChild(el("div", { "class": "aviso", text: "La nómina del 001 incluye el personal administrativo de toda la empresa." })); }
       s6.appendChild(el("h3", { text: "Detalle de la nómina" }));
@@ -752,18 +783,22 @@
     var pdvs = Object.keys(D.pdvs);
 
     var s1 = seccion("resumen", "Resumen de la empresa", "Valores sin IVA. El margen excluye carnicería (0046) y panadería (0045), que no tienen costo real en SIESA.");
+    var inc = m.ventas_incompletas || {};
+    Object.keys(inc).forEach(function (p) {
+      s1.appendChild(avisoVentas(inc[p] + " (PDV " + p + " " + D.pdvs[p] + ")", "Sus indicadores que dependen de la venta (venta, días de inventario, compras ajustadas / costo de ventas, costo de personal / venta) son parciales, y también los totales de la empresa: no se comparan con el mes anterior. Revise el export de ventas de SIESA y vuelva a generar."));
+    });
     if (!a) { s1.appendChild(avisoMes()); }
     s1.appendChild(kpis([
-      { t: "Venta de mercancía", v: k.venta_merc, ant: ka.venta_merc },
+      Object.assign({ t: "Venta de mercancía", v: k.venta_merc, ant: ka.venta_merc }, pv(k, ka)),
       { t: "Margen bruto", v: k.margen, f: pct, ant: ka.margen, modo: "pts" },
-      { t: "Utilidad bruta", v: k.utilidad, ant: ka.utilidad },
-      { t: "Otros ingresos", v: k.otros_ingresos, ant: ka.otros_ingresos },
+      Object.assign({ t: "Utilidad bruta", v: k.utilidad, ant: ka.utilidad }, pv(k, ka)),
+      Object.assign({ t: "Otros ingresos", v: k.otros_ingresos, ant: ka.otros_ingresos }, pv(k, ka)),
       { t: "Compras netas", v: k.compras_netas, ant: ka.compras_netas },
       { t: "Inventario al cierre", v: k.inventario, ant: ka.inventario, mejor: "bajo" },
-      { t: "Días de inventario", v: k.dias_inv, f: num, ant: ka.dias_inv, modo: "pts", mejor: "bajo" },
+      Object.assign({ t: "Días de inventario", v: k.dias_inv, f: num, ant: ka.dias_inv, modo: "pts", mejor: "bajo" }, pv(k, ka)),
       { t: "Costo de personal total", v: k.cp_total, ant: ka.cp_total, mejor: "bajo", marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: "Nómina " + millones(k.nom_devengo) + " + " + txtTem(k) },
-      { t: "Costo de personal / venta", v: k.cp_venta, f: pct, ant: ka.cp_venta, modo: "pts", mejor: "bajo", marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: "Solo nómina: " + pct(k.nom_nomina_venta) },
-      { t: "Venta por persona", v: k.cp_venta_persona, ant: ka.cp_venta_persona, marca: marcaCp(k), parcial: cpParcial(k), antParcial: cpParcial(ka), extra: num(k.nom_empleados) + " empleados + " + (temPend(k) ? "temporales pendiente" : num(k.tem_personas) + " temporales") }
+      Object.assign({ t: "Costo de personal / venta", v: k.cp_venta, f: pct, ant: ka.cp_venta, modo: "pts", mejor: "bajo", extra: "Solo nómina: " + pct(k.nom_nomina_venta) }, pcv(k, ka)),
+      Object.assign({ t: "Venta por persona", v: k.cp_venta_persona, ant: ka.cp_venta_persona, extra: num(k.nom_empleados) + " empleados + " + (temPend(k) ? "temporales pendiente" : num(k.tem_personas) + " temporales") }, pcv(k, ka))
     ]));
     if (temPend(k)) { s1.appendChild(avisoTemporales(k)); }
     main.appendChild(s1);
@@ -772,19 +807,23 @@
     var s2 = seccion("puntos", "Comparativo de puntos de venta");
     var filas = pdvs.map(function (p) {
       var x = m.pdv_kpi[p], xa = a ? a.pdv_kpi[p] : null;
-      return { pdv: p + " " + D.pdvs[p], v: x.venta_merc, part: 100 * x.venta_merc / k.venta_merc, var_: xa ? variacion(x.venta_merc, xa.venta_merc) : null,
+      return { pdv: p + " " + D.pdvs[p], v: x.venta_merc, part: 100 * x.venta_merc / k.venta_merc, var_: xa && !ventaParc(x) && !ventaParc(xa) ? variacion(x.venta_merc, xa.venta_merc) : null,
         m: x.margen, u: x.utilidad, oi: x.otros_ingresos, comp: x.compras_netas, rec: x.tras_rec, env: x.tras_env, aj: x.compras_ajustadas,
         ajc: x.ajust_costo, gan: x.compras_ganado, inv: x.inventario, dias: x.dias_inv,
         emp: x.nom_empleados, nom: x.nom_devengo, tp: x.tem_personas, tv: x.tem_valor, cp: x.cp_total, nv: x.nom_nomina_venta,
-        cpv: x.cp_venta, ve: x.nom_venta_empleado, vp: x.cp_venta_persona, pend: temPend(x) };
+        cpv: x.cp_venta, ve: x.nom_venta_empleado, vp: x.cp_venta_persona, pend: temPend(x), inc: ventaParc(x) };
     });
-    var colsV = [{ k: "pdv", t: "PDV", f: "t" }, { k: "v", t: "Venta mercancía", f: "$" }, { k: "part", t: "Part.", f: "%" }];
+    // columna PDV con la marca de ventas incompletas (en las tres tablas del comparativo)
+    var colPdv = { k: "pdv", t: "PDV", f: "t", r: function (f) {
+      return f.inc ? el("span", null, [f.pdv + " ", el("span", { "class": "chip bad", text: "ventas incompletas" })]) : f.pdv;
+    } };
+    var colsV = [colPdv, { k: "v", t: "Venta mercancía", f: "$" }, { k: "part", t: "Part.", f: "%" }];
     if (a) { colsV.push({ k: "var_", t: "Var. vs mes ant.", f: "var" }); }
     colsV = colsV.concat([{ k: "m", t: "Margen", f: "%" }, { k: "u", t: "Utilidad bruta", f: "$" }, { k: "oi", t: "Otros ingresos", f: "$" }]);
     s2.appendChild(el("h3", { text: "Ventas y margen" }));
     s2.appendChild(tabla(colsV, filas, { buscar: false, total: { v: k.venta_merc, part: 100, m: k.margen, u: k.utilidad, oi: k.otros_ingresos } }));
     s2.appendChild(el("h3", { text: "Compras, traslados e inventario" }));
-    s2.appendChild(tabla([{ k: "pdv", t: "PDV", f: "t" }, { k: "comp", t: "Compras netas", f: "$" }, { k: "rec", t: "Traslados recibidos", f: "$" },
+    s2.appendChild(tabla([colPdv, { k: "comp", t: "Compras netas", f: "$" }, { k: "rec", t: "Traslados recibidos", f: "$" },
       { k: "env", t: "Traslados enviados", f: "$" }, { k: "aj", t: "Compras ajustadas", f: "$" }, { k: "ajc", t: "Ajustadas / costo ventas", f: "%" },
       { k: "gan", t: "Ganado en pie", f: "$" }, { k: "inv", t: "Inventario", f: "$" }, { k: "dias", t: "Días inv.", f: "n" }], filas,
     { buscar: false, total: { comp: k.compras_netas, rec: k.tras_rec, env: k.tras_env, aj: k.compras_ajustadas, ajc: k.ajust_costo, gan: k.compras_ganado, inv: k.inventario, dias: k.dias_inv } }));
@@ -792,7 +831,7 @@
     s2.appendChild(el("h3", { text: "Personal" }));
     var parc = marcaCp(k) ? " · " + marcaCp(k) : "";
     if (temPend(k)) { s2.appendChild(avisoTemporales(k)); }
-    s2.appendChild(tabla([{ k: "pdv", t: "PDV", f: "t" }, { k: "emp", t: "Empleados", f: "n" }, { k: "nom", t: "Nómina devengada", f: "$" },
+    s2.appendChild(tabla([colPdv, { k: "emp", t: "Empleados", f: "n" }, { k: "nom", t: "Nómina devengada", f: "$" },
       { k: "tp", t: "Temporales (personas)", f: "n", r: function (f) { return f.pend ? "pendiente" : num(f.tp); } },
       { k: "tv", t: "Temporales ($)", f: "$", r: function (f) { return f.pend ? "pendiente" : pesos(f.tv); } },
       { k: "cp", t: "Costo de personal" + parc, f: "$" },

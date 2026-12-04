@@ -29,8 +29,11 @@
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text);
+/* display/padding/min-height explícitos: el informe se escribe sobre la página de clave (cifrada) y no
+   debe heredar su body flex centrado, que corre el contenido a la derecha en pantallas anchas */
+body { margin: 0; padding: 0; display: block; min-height: 0; background: var(--bg); color: var(--text);
   font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; }
+#app { width: 100%; }
 a { color: var(--accent); }
 header.cab { background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; }
 .cab-in { max-width: 1240px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
@@ -47,6 +50,7 @@ section.bloque { background: var(--surface); border: 1px solid var(--border); bo
 section.bloque > h2 { margin: 0 0 4px; font-size: 17px; }
 h3 { font-size: 14px; margin: 18px 0 6px; color: var(--text); }
 .nota { color: var(--text-2); font-size: 12.5px; margin: 4px 0 10px; }
+.aviso.alerta { border-left-color: var(--bad); color: var(--text); border-left-width: 4px; }
 .aviso { background: var(--surface-2); border-left: 3px solid var(--warn); padding: 8px 12px; border-radius: 4px; font-size: 13px; margin: 8px 0 12px; color: var(--text-2); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; margin: 10px 0; }
 .kpi { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); }
@@ -79,6 +83,7 @@ tr.total td { font-weight: 650; background: var(--surface-2); }
 .chip.warn { border-color: var(--warn); color: var(--warn); }
 .graf { width: 100%; overflow-x: auto; }
 .graf svg { display: block; width: 100%; height: auto; }
+.graf svg.ajusta { width: auto; max-width: none; }
 .graf text { fill: var(--text-2); font-size: 11px; font-family: inherit; }
 .graf .eje { stroke: var(--border); }
 .graf .rej { stroke: var(--grid); }

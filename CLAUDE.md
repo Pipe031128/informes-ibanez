@@ -106,6 +106,12 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
   ≥ $1 M o ≥ 20 veces la cantidad mediana del producto y ≥ 10 unidades). Se **excluyen de las
   devoluciones** y se listan en una tabla aparte para revisarlas. El resto de negativos son
   devoluciones, separadas en "anulaciones en caja (mismo día)" y "otras".
+- **Ventas incompletas** (`calculos.ventas_incompletas`): si un PDV no tiene venta en los últimos días del mes
+  (no festivos) o tiene 2+ días seguidos sin venta (no festivos), se avisa en consola y en el informe general y
+  el del PDV ("Ventas incompletas: sin registros desde el DD/MM"). Sus indicadores que dependen de la venta
+  (venta, utilidad, otros ingresos, días de inventario, compras ajustadas / costo de ventas, costo de personal /
+  venta, venta por persona) se marcan "parcial (ventas incompletas)" y no se comparan con el mes anterior; los
+  totales de la empresa también. El promedio por día de la semana solo usa días con venta.
 - Venta diaria con marcas de **festivos de Colombia** (Ley Emiliani, calculados en
   `calculos.festivos_colombia`), sábados y domingos.
 - **Venta por caja**: el prefijo del documento es letra + PDV + terminal (M13, F13, N13 = PDV 1,
@@ -144,6 +150,10 @@ Los `.txt` son exports de SIESA: tabulación, **Latin-1**, números colombianos
   `data-` atributos y `addEventListener` (nunca `onclick`). Gráficas en SVG propio, sin librerías.
   Las tablas anchas tienen barra de desplazamiento siempre visible (Windows 11 la oculta); en las
   barras horizontales con negativos se reserva espacio para la etiqueta (no tapa el nombre).
+- Página cifrada: el HTML descifrado se escribe con `document.write` solo cuando la página de clave terminó de
+  cargar; si no, queda dentro de su `<body>` flex centrado y el informe sale corrido a la derecha. El CSS del
+  informe fija `body { display: block }` por lo mismo. La venta diaria se dibuja al ancho real de su recuadro
+  (ResizeObserver) y en celular se desplaza horizontalmente.
 - `.bat` con rutas relativas (`%~dp0`), en ASCII y con fin de línea CRLF.
 - Python 3.14 + pandas + openpyxl + xlrd (para el .xls de temporales) + cryptography. En consola usar `PYTHONIOENCODING=utf-8`.
 

@@ -56,7 +56,17 @@ PAGINA_JS = r"""
       return crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(P.iv) }, k, bytes(P.ct));
     }).then(function (plano) {
       var html = new TextDecoder().decode(plano);
-      document.open(); document.write(html); document.close();
+      // Reemplazar la página solo cuando terminó de cargar: si document.open() corre mientras el
+      // navegador aún procesa esta página (llave guardada), el informe queda dentro del <body> de la
+      // página de clave, con su display:flex centrado, y se ve corrido a la derecha.
+      return cuandoCargue().then(function () {
+        document.open(); document.write(html); document.close();
+      });
+    });
+  }
+  function cuandoCargue() {
+    return new Promise(function (ok) {
+      if (document.readyState === "complete") { setTimeout(ok, 0); } else { window.addEventListener("load", function () { setTimeout(ok, 0); }); }
     });
   }
   function derivar(clave) {

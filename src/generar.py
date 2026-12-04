@@ -39,7 +39,8 @@ def datos_general(meses):
                             "proveedores": c["proveedores"][:20], "traslados": c.get("traslados")}
         salida[mes] = {"mes": mes, "dias_mes": r["dias_mes"], "festivos": r["festivos"], "tiene": r["tiene"],
                        "generado": r["generado"], "d": d, "correcciones": r["correcciones"],
-                       "pdv_kpi": {p: r["pdv"][p]["kpi"] for p in r["pdv"]}}
+                       "pdv_kpi": {p: r["pdv"][p]["kpi"] for p in r["pdv"]},
+                       "ventas_incompletas": r.get("ventas_incompletas", {})}
     return salida
 
 
@@ -118,6 +119,9 @@ def calcular_todo():
         faltan = [t for t, ok in r["tiene"].items() if not ok]
         if faltan:
             print("  sin datos de: " + ", ".join(faltan))
+        for p, texto in r.get("ventas_incompletas", {}).items():
+            print("  AVISO: PDV " + p + " " + L.PDVS[p] + ": " + texto
+                  + " -> venta, días de inventario, compras ajustadas / costo de ventas y costo de personal / venta marcados como parciales")
         if not r["tiene"]["temporales"]:
             print("  AVISO: temporales pendiente -> costo de personal marcado como parcial (sin temporales)")
         for tipo, x in r.get("fuera_mes", {}).items():

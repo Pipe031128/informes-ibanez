@@ -231,6 +231,28 @@ def main():
                 prueba(mes + " " + p + " temporales cargados (valor numérico, no pendiente)",
                        x.get("tem_pendiente") is False and x["tem_valor"] is not None
                        and x.get("cp_parcial") is (x["nom_devengo"] is None))
+        # ventas incompletas: días finales sin venta (no festivos) o 2+ días seguidos sin venta (no festivos)
+        fest = set(r["festivos"])
+        for p, b in r["pdv"].items():
+            dias = b["diario"]
+            con = [d["v"] > 0 for d in dias]
+            ult = max([i for i, c in enumerate(con) if c] or [-1])
+            final = [d["f"] for d in dias[ult + 1:] if d["f"] not in fest]
+            racha, hueco = 0, False
+            for d, c in zip(dias[:ult + 1], con[:ult + 1]):
+                racha = 0 if c else racha + (d["f"] not in fest)
+                hueco = hueco or racha >= 2
+            esperado = bool(final) or hueco
+            x = b["kpi"]
+            ok = x.get("venta_parcial") is esperado and bool(x.get("ventas_incompletas")) is esperado
+            if final:
+                desde = dias[ult + 1]["f"]
+                ok = ok and ("desde el " + desde[8:10] + "/" + desde[5:7]) in x["ventas_incompletas"]
+            prueba(mes + " PDV " + p + (" ventas incompletas: " + str(x.get("ventas_incompletas")) if esperado else " ventas completas"),
+                   ok, str((x.get("venta_parcial"), x.get("ventas_incompletas"))))
+        inc_pdv = [p for p in r["pdv"] if r["pdv"][p]["kpi"].get("venta_parcial")]
+        prueba(mes + " empresa marcada parcial si algún PDV tiene ventas incompletas",
+               e.get("venta_parcial") is bool(inc_pdv) and sorted(r.get("ventas_incompletas", {})) == inc_pdv)
         tot = lambda c: sum(t[p][c] for p in t)  # noqa: E731
         prueba(mes + " empresa venta mercancía", cerca(e["venta_merc"], tot("merc")))
         prueba(mes + " empresa margen", abs(e["margen"] - 100 * (tot("vc") - tot("costo")) / tot("vc")) < 0.05)
@@ -352,6 +374,27 @@ def main():
     prueba("git ignora Datos/, cache/, revision/ e historico/", len(ign.stdout.split()) == 4, ign.stdout.strip())
     seg = subprocess.run(["git", "ls-files"], cwd=RAIZ, capture_output=True, text=True).stdout.split()
     prueba("Ningún archivo de Datos/ o historico/ está en git", not [s for s in seg if s.startswith(("Datos/", "historico/", "cache/", "revision/"))])
+    import cifrar as CF
+    prueba("Página cifrada: el informe se escribe cuando la página de clave terminó de cargar (no queda corrido)",
+           "readyState" in CF.PAGINA_JS and "cuandoCargue().then" in CF.PAGINA_JS)
+    css = (RAIZ / "src" / "plantilla" / "informe.css").read_text(encoding="utf-8")
+    prueba("CSS del informe anula el body flex de la página de clave", re.search(r"\nbody \{[^}]*display: block", css) is not None)
+
+    print("\n6b. Validación de ventas incompletas")
+    import calculos as C3
+
+    def dias_nov(vs):
+        return [{"f": "2026-11-%02d" % (i + 1), "v": v} for i, v in enumerate(vs)]
+    fes = ["2026-11-02", "2026-11-16"]
+    casos = [([1] * 20 + [0] * 10, "sin registros desde el 21/11"), ([1] * 30, None),
+             ([1, 0] + [1] * 28, None), ([1] * 5 + [0, 0] + [1] * 23, "del 06/11 al 07/11"),
+             ([1] * 5 + [0] + [1] * 24, None), ([1] * 15 + [0] + [1] * 14, None), ([1] * 29 + [0], "desde el 30/11")]
+    malos = []
+    for vs, esp in casos:
+        res = C3.ventas_incompletas(dias_nov(vs), fes)
+        if (res is None) != (esp is None) or (esp and esp not in res["texto"]):
+            malos.append(str(esp))
+    prueba("Casos de prueba (festivos y un solo día sin venta no cuentan)", not malos, ", ".join(malos))
 
     print("\n7. Festivos")
     import calculos as C2

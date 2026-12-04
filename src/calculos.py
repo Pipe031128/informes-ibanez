@@ -160,6 +160,41 @@ def venta_por_terminal(v):
                                                         "O": "o", "total": "v", "dias": "dias"})
 
 
+# ------------------------------------------------- validación: ventas incompletas
+def _ddmm(f):
+    return f[8:10] + "/" + f[5:7]
+
+
+def ventas_incompletas(diario, festivos):
+    """Revisa la venta diaria de un PDV: días finales sin venta (que no sean festivos) o 2+ días
+    seguidos sin venta que no sean festivos. Devuelve None si está completa o
+    {"texto", "desde" (primer día sin registros al final del mes, o None), "huecos": [[desde, hasta], ...]}."""
+    fest = set(festivos)
+    con = [d["v"] > 0 for d in diario]
+    if not any(con):
+        return {"texto": "Ventas incompletas: sin registros de venta en el mes", "desde": diario[0]["f"] if diario else None, "huecos": []}
+    ultimo = max(i for i, c in enumerate(con) if c)
+    desde = None
+    if any(diario[i]["f"] not in fest for i in range(ultimo + 1, len(diario))):
+        desde = diario[ultimo + 1]["f"]
+    huecos, i = [], 0
+    while i <= ultimo:
+        if con[i]:
+            i += 1
+            continue
+        j = i
+        while not con[j + 1]:
+            j += 1
+        if sum(1 for x in range(i, j + 1) if diario[x]["f"] not in fest) >= 2:
+            huecos.append([diario[i]["f"], diario[j]["f"]])
+        i = j + 1
+    if desde is None and not huecos:
+        return None
+    partes = (["sin registros desde el " + _ddmm(desde)] if desde else []) +              ["sin registros del " + _ddmm(a) + " al " + _ddmm(b) for a, b in huecos]
+    return {"texto": "Ventas incompletas: " + "; ".join(partes), "desde": desde, "huecos": huecos}
+
+
+
 # ---------------------------------------------------------- bloque de ventas
 def bloque_ventas(v, v_ant, dias_mes, festivos):
     merc = v[~v.otros]
@@ -185,6 +220,11 @@ def bloque_ventas(v, v_ant, dias_mes, festivos):
                       "dow": dt.date.fromisoformat(f).weekday(), "fest": f in fest}
                      for f, r in d.iterrows()]
 
+    inc = ventas_incompletas(out["diario"], festivos["lista"])
+    out["kpi"]["ventas_incompletas"] = inc["texto"] if inc else None
+    # con ventas incompletas, los indicadores que dependen de la venta son parciales (no se comparan)
+    out["kpi"]["venta_parcial"] = inc is not None
+    out["ventas_incompletas"] = inc
     out["cajas"] = venta_por_terminal(v)
 
     # categorías y subcategorías
@@ -574,6 +614,12 @@ def calcular_mes(anio, mes):
                                 maestro, dias_mes, festivos, mov, p, filtro(tm, p))
     # en la empresa, los conteos de inventario son la suma de los PDV (no el neto entre puntos)
     ke = res["empresa"]["kpi"]
+    # la empresa no se valida por días (los demás PDV tapan el hueco): es parcial si algún PDV lo es
+    inc = {p: res["pdv"][p]["kpi"]["ventas_incompletas"] for p in L.PDVS if res["pdv"][p]["kpi"]["ventas_incompletas"]}
+    res["ventas_incompletas"] = inc
+    ke["ventas_incompletas"] = ("Ventas incompletas en " + ", ".join(p + " " + L.PDVS[p] for p in inc)) if inc else None
+    ke["venta_parcial"] = bool(inc)
+    res["empresa"]["ventas_incompletas"] = None
     for campo in ("sobrestock", "quiebre", "negativas"):
         if campo in ke:
             ke[campo] = sum(res["pdv"][p]["kpi"].get(campo) or 0 for p in L.PDVS)
